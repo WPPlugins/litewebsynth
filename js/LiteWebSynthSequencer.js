@@ -2164,15 +2164,17 @@ function drawTrackInfo(){
  * @return {[type]}    [description]
  */
 async function selTrack(id){
-  var stave  = document.getElementById("stave");
-  var items  = document.getElementById("win_part1").childNodes;
-  var chHTML = document.getElementById("part1_" + id + "_ch").innerHTML;
+  var stave   = document.getElementById("stave");
+  var items   = document.getElementById("win_part1").childNodes;
+  var trkHTML = document.getElementById("part1_" + id).id;
+  var chHTML  = document.getElementById("part1_" + id + "_ch").innerHTML;
 
   var num_prog = document.getElementById("part1_" + id + "_instr").innerHTML;
   var num_bank = document.getElementById("part1_" + id + "_elemBank").innerHTML;
   var num_pres = document.getElementById("part1_" + id + "_elemPreset").innerHTML;
 
-  selTrackNum = id;
+  trkHTML = trkHTML.split("_");
+  chHTML  = chHTML.split(":");
 
   if(click_speaker){
     click_speaker = false;
@@ -2198,10 +2200,14 @@ async function selTrack(id){
     if ("part1_"+id == item.id) {
       if ("rgb(128, 128, 128)" == item.style.background){
         item.style.background = "#C1C1C1";
+        curCh = "";
         selTrackNum = "";
         synth.setChannelSel("");
       }else{
         item.style.background = "#808080";
+        selTrackNum = parseInt(trkHTML[1]);
+        curCh  = parseInt(chHTML[1])-1;
+        synth.setChannelSel(curCh);
       }
     }else{
       item.style.background = "#C1C1C1";
@@ -2209,11 +2215,6 @@ async function selTrack(id){
   });
 
   await drawNotesSong();
-
-  chHTML = chHTML.split(":");
-  curCh  = parseInt(chHTML[1])-1;
-
-  synth.setChannelSel(curCh);
 
   if(ctxRange){
     let lastIndex = arrNotesTrack.length-1;

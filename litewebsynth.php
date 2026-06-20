@@ -3,7 +3,7 @@
  * Plugin Name: LiteWebSynth
  * Plugin URI: https://wordpress.org
  * Description: Web synthesizer with a MIDI keyboard. Created using artificial intelligence.
- * Version: 1.1.0
+ * Version: 1.1.1
  * Author: Oleg Klenitsky
  * Author URI: https://adminkov.bcr.by/
  * Text Domain: litewebsynth
@@ -44,8 +44,8 @@ function lite_web_synth_scripts_css() {
 	if ( ! empty( $post ) && has_shortcode( $post->post_content, 'LiteWebSynth' ) ) {
 
 		// 1. Подключаем стили с уникальными префиксами
-		wp_enqueue_style( 'lws-style-main', plugins_url( '/css/LiteWebSynth.css', __FILE__ ), array(), 'v1.1', 'all' );
-		wp_enqueue_style( 'lws-style-progress', plugins_url( '/css/verifyProgress.css', __FILE__ ), array(), 'v1.1', 'all' );
+		wp_enqueue_style( 'lws-style-main', plugins_url( '/css/LiteWebSynth.css', __FILE__ ), array(), 'v1.1.1', 'all' );
+		wp_enqueue_style( 'lws-style-progress', plugins_url( '/css/verifyProgress.css', __FILE__ ), array(), 'v1.1.1', 'all' );
 
 		// 2. Сторонние библиотеки (не зависят от плагина)
 		wp_enqueue_script( 'lws-lib-vexflow', plugins_url( '/js/VexFlow/VexFlow.js', __FILE__ ), array(), 'v4.2.2', false );
@@ -54,11 +54,11 @@ function lite_web_synth_scripts_css() {
 		wp_enqueue_script( 'lws-lib-smf', plugins_url( '/js/midiFile/JZZ.midi.SMF.js', __FILE__ ), array( 'lws-lib-jzz' ), 'v1.9.5', false );
 
 		// 3. MIDI Parser скрипты (строим цепочку зависимостей, чтобы они грузились по очереди).
-		wp_enqueue_script( 'lws-midi-utf', plugins_url( '/js/midiParser/class-utf8.js', __FILE__ ), array(), 'v1.1', false );
-		wp_enqueue_script( 'lws-midi-evt', plugins_url( '/js/midiParser/class-midiEvents.js', __FILE__ ), array( 'lws-midi-utf' ), 'v1.1', false );
-		wp_enqueue_script( 'lws-midi-trk', plugins_url( '/js/midiParser/class-midiFileTrack.js', __FILE__ ), array( 'lws-midi-evt' ), 'v1.1', false );
-		wp_enqueue_script( 'lws-midi-hdr', plugins_url( '/js/midiParser/class-midiFileHeader.js', __FILE__ ), array( 'lws-midi-trk' ), 'v1.1', false );
-		wp_enqueue_script( 'lws-midi-file', plugins_url( '/js/midiParser/class-midiFile.js', __FILE__ ), array( 'lws-midi-hdr' ), 'v1.1', false );
+		wp_enqueue_script( 'lws-midi-utf', plugins_url( '/js/midiParser/class-utf8.js', __FILE__ ), array(), 'v1.1.1', false );
+		wp_enqueue_script( 'lws-midi-evt', plugins_url( '/js/midiParser/class-midiEvents.js', __FILE__ ), array( 'lws-midi-utf' ), 'v1.1.1', false );
+		wp_enqueue_script( 'lws-midi-trk', plugins_url( '/js/midiParser/class-midiFileTrack.js', __FILE__ ), array( 'lws-midi-evt' ), 'v1.1.1', false );
+		wp_enqueue_script( 'lws-midi-hdr', plugins_url( '/js/midiParser/class-midiFileHeader.js', __FILE__ ), array( 'lws-midi-trk' ), 'v1.1.1', false );
+		wp_enqueue_script( 'lws-midi-file', plugins_url( '/js/midiParser/class-midiFile.js', __FILE__ ), array( 'lws-midi-hdr' ), 'v1.1.1', false );
 
 		// 4. SF2 Parser скрипты
 		wp_enqueue_script( 'lws-sf2-const', plugins_url( '/js/sf2Parser/constants.js', __FILE__ ), array(), 'v1.0', false );
@@ -93,19 +93,19 @@ function lite_web_synth_scripts_css() {
 		wp_enqueue_script( 'lws-player-index', plugins_url( '/js/sf2Player/index.js', __FILE__ ), array(), 'v1.0', false );
 
 		// 6. Базовые скрипты синтезатора LiteWebSynth
-		wp_enqueue_script( 'lws-core', plugins_url( '/js/LiteWebSynthCore.js', __FILE__ ), array(), 'v1.1', false );
-		wp_enqueue_script( 'lws-ctrl', plugins_url( '/js/LiteWebSynthCtrl.js', __FILE__ ), array( 'lws-core' ), 'v1.1', false );
-		wp_enqueue_script( 'lws-osc', plugins_url( '/js/LiteWebSynthOsc.js', __FILE__ ), array( 'lws-core' ), 'v1.1', false );
-		wp_enqueue_script( 'lws-nodes', plugins_url( '/js/LiteWebSynthNodes.js', __FILE__ ), array( 'lws-core' ), 'v1.1', false );
-		wp_enqueue_script( 'lws-sequencer', plugins_url( '/js/LiteWebSynthSequencer.js', __FILE__ ), array( 'lws-core' ), 'v1.1', false );
-		wp_enqueue_script( 'lws-file', plugins_url( '/js/LiteWebSynthFile.js', __FILE__ ), array( 'lws-core' ), 'v1.1', false );
-		wp_enqueue_script( 'lws-tools', plugins_url( '/js/LiteWebSynthTools.js', __FILE__ ), array( 'lws-core' ), 'v1.1', false );
-		wp_enqueue_script( 'lws-sfdoc', plugins_url( '/js/LiteWebSynthSFDoc.js', __FILE__ ), array( 'lws-core' ), 'v1.1', false );
-		wp_enqueue_script( 'lws-synthdb', plugins_url( '/js/sf2Synth/sf2SynthDB.js', __FILE__ ), array( 'lws-core' ), 'v1.1', false );
-		wp_enqueue_script( 'lws-sf2init', plugins_url( '/js/sf2Synth/sf2Init.js', __FILE__ ), array( 'lws-core' ), 'v1.1', false );
+		wp_enqueue_script( 'lws-core', plugins_url( '/js/LiteWebSynthCore.js', __FILE__ ), array(), 'v1.1.1', false );
+		wp_enqueue_script( 'lws-ctrl', plugins_url( '/js/LiteWebSynthCtrl.js', __FILE__ ), array( 'lws-core' ), 'v1.1.1', false );
+		wp_enqueue_script( 'lws-osc', plugins_url( '/js/LiteWebSynthOsc.js', __FILE__ ), array( 'lws-core' ), 'v1.1.1', false );
+		wp_enqueue_script( 'lws-nodes', plugins_url( '/js/LiteWebSynthNodes.js', __FILE__ ), array( 'lws-core' ), 'v1.1.1', false );
+		wp_enqueue_script( 'lws-sequencer', plugins_url( '/js/LiteWebSynthSequencer.js', __FILE__ ), array( 'lws-core' ), 'v1.1.1', false );
+		wp_enqueue_script( 'lws-file', plugins_url( '/js/LiteWebSynthFile.js', __FILE__ ), array( 'lws-core' ), 'v1.1.1', false );
+		wp_enqueue_script( 'lws-tools', plugins_url( '/js/LiteWebSynthTools.js', __FILE__ ), array( 'lws-core' ), 'v1.1.1', false );
+		wp_enqueue_script( 'lws-sfdoc', plugins_url( '/js/LiteWebSynthSFDoc.js', __FILE__ ), array( 'lws-core' ), 'v1.1.1', false );
+		wp_enqueue_script( 'lws-synthdb', plugins_url( '/js/sf2Synth/sf2SynthDB.js', __FILE__ ), array( 'lws-core' ), 'v1.1.1', false );
+		wp_enqueue_script( 'lws-sf2init', plugins_url( '/js/sf2Synth/sf2Init.js', __FILE__ ), array( 'lws-core' ), 'v1.1.1', false );
 
 		// Главный интерфейс зависит от ядра и внешних библиотек (VexFlow).
-		wp_enqueue_script( 'lws-interface', plugins_url( '/js/LiteWebSynthInterface.js', __FILE__ ), array( 'lws-core', 'lws-lib-vexflow' ), 'v1.1', false );
+		wp_enqueue_script( 'lws-interface', plugins_url( '/js/LiteWebSynthInterface.js', __FILE__ ), array( 'lws-core', 'lws-lib-vexflow' ), 'v1.1.1', false );
 
 		// 7. Локализация данных (строго внутри условия, привязываем к правильному handle 'lws-interface')
 		$lite_web_synth_url      = plugin_dir_url( __FILE__ );
@@ -136,7 +136,7 @@ add_action( 'wp_ajax_nopriv_LiteWebSynth_export', 'lite_web_synth_export' );
  * Register css for backend.
  */
 function lite_web_synth_css_backend() {
-	wp_enqueue_style( 'LiteWebSynth-backend-css', plugins_url( '/css/LiteWebSynth-backend.css', __FILE__ ), array(), 'v1.1', 'all' );
+	wp_enqueue_style( 'LiteWebSynth-backend-css', plugins_url( '/css/LiteWebSynth-backend.css', __FILE__ ), array(), 'v1.1.1', 'all' );
 }
 add_action( 'admin_enqueue_scripts', 'lite_web_synth_css_backend' );
 

@@ -33,78 +33,67 @@ async function lwsDownloadBenchmarksToIndexedDB() {
   ];
 
   try {
-    updatePanel("Скачивание калибровочного теста ws.mid...");
-    console.log("[LWS-CLOUD] Скачивание базового ws.mid...");
-
-    // 1. Скачиваем базовый файл
+    // --- ШАГ 1: Скачиваем базовый ws.mid ---
+    updatePanel("Downloading the calibration test ws.mid...");
     const resWs = await fetch(`${baseUrl}ws.mid`);
-    if (!resWs.ok) throw new Error('Не удалось скачать ws.mid');
+    if (!resWs.ok) throw new Error(`Не удалось скачать ws.mid: ${resWs.status}`);
     const wsBuffer = await resWs.arrayBuffer();
 
-    // 2. Записываем ws.mid в базу данных
+    // Записываем ws.mid в БД
     await new Promise((resolve, reject) => {
       const tx = SoundFontsDB.transaction([LWS_DB.store_3, LWS_DB.store_4], 'readwrite');
-
-      const catalogStore = tx.objectStore(LWS_DB.store_3);
-      const filesStore = tx.objectStore(LWS_DB.store_4);
-
-      // Наполняем каталог (store_3) - ключ name
-      catalogStore.put({ name: 'ws.mid', type: 'calibration' });
-      // Наполняем бинарное хранилище (store_4) - ключ id
-      filesStore.put({ id: 'ws.mid', data: wsBuffer });
-
-      tx.oncomplete = () => {
-        // --- АКТИВАЦИЯ ЯПОНСКОГО ПЛЕЕРА ---
-        const synth = document.getElementById('tinysynth');
-        if (synth) {
-          // 1. Скармливаем плееру скачанные байты для моментальной готовности
-          synth.loadMIDI(wsBuffer);
-          // 2. Задаем src, чтобы canvas перерисовал интерфейс и показал кнопку Play
-          synth.setAttribute('src', 'ws.mid');
-        }
-
-        resolve();
-      };
+      tx.objectStore(LWS_DB.store_3).put({ name: 'ws.mid', type: 'calibration' });
+      tx.objectStore(LWS_DB.store_4).put({ id: 'ws.mid', data: wsBuffer });
+      tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
 
-    console.log("[LWS-CLOUD] Файл ws.mid сохранен в МИДИ-хранилища.");
+    // --- ШАГ 2: Пакетная параллельная загрузка 10 файлов (Быстрее и надежнее) ---
+    updatePanel("Loading 10 test MIDI files...");
 
-    // 3. Пакетная загрузка остальных 10 файлов из точного списка
-    updatePanel("Загрузка 10 тестовых MIDI-файлов...");
-
-    for (const file of remainingBenchmarkFiles) {
+    // Создаем массив промисов для параллельного скачивания
+    const downloadPromises = remainingBenchmarkFiles.map(async (file) => {
       try {
-        console.log(`[LWS-CLOUD] Загрузка теста: ${file}...`);
         const res = await fetch(`${baseUrl}${file}`);
-        if (!res.ok) throw new Error(`Статус ответа сервера: ${res.status}`);
-
+        if (!res.ok) throw new Error(`Статус: ${res.status}`);
         const buffer = await res.arrayBuffer();
 
-        // Записываем каждый тест в store_3 и store_4
+        // Записываем в БД индивидуальной транзакцией, чтобы не блокировать всё
         await new Promise((resolve, reject) => {
           const tx = SoundFontsDB.transaction([LWS_DB.store_3, LWS_DB.store_4], 'readwrite');
-
-          // Сохраняем оригинальное имя файла в базу
           tx.objectStore(LWS_DB.store_3).put({ name: file, type: 'benchmark' });
           tx.objectStore(LWS_DB.store_4).put({ id: file, data: buffer });
-
           tx.oncomplete = () => resolve();
           tx.onerror = () => reject(tx.error);
         });
-
         console.log(`[LWS-CLOUD] Тест ${file} успешно импортирован.`);
       } catch (e) {
-        console.error(`Ошибка фоновой загрузки файла ${file}:`, e);
+        console.error(`Ошибка загрузки файла ${file}:`, e);
+        // Не пробрасываем ошибку выше, чтобы один упавший файл не ломал всю загрузку
       }
-    }
+    });
 
-    updatePanel("Все бенчмарки успешно загружены в базу!");
-    console.log("%c[LWS-CLOUD] Импорт 11 файлов в store_3 и store_4 полностью завершен.", "color: #00ff00; font-weight: bold;");
+    // Ждем завершения всех загрузок
+    await Promise.all(downloadPromises);
+    updatePanel("All tests have been uploaded to DB");
+
+    // --- ШАГ 3: БЕЗОПАСНАЯ АКТИВАЦИЯ ПЛЕЕРА (В самом конце) ---
+    setTimeout(() => {
+      try {
+        const synth = document.getElementById('tinysynth');
+        if (synth) {
+          synth.loadMIDI(wsBuffer);
+          synth.setAttribute('src', 'ws.mid');
+          console.log("[LWS-UI] Плеер успешно инициализирован файлом ws.mid");
+        }
+      } catch (synthError) {
+        console.error("[LWS-UI] Ошибка инициализации внешнего плеера:", synthError);
+      }
+    }, 50);
 
   } catch (err) {
     console.error("[LWS-CLOUD] Критическая ошибка скачивания бенчмарков:", err);
-    updatePanel("Сбой загрузки тестов из облака.");
+    updatePanel("Failed to download tests from the cloud.");
   }
 }
 

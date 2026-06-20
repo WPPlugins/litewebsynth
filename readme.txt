@@ -4,7 +4,7 @@ Tags: audio, music, midi, synth, soundfont
 Requires at least: 6.0
 Requires PHP: 8.0
 Tested up to: 7.0
-Stable tag: 1.1.0
+Stable tag: 1.1.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -46,5 +46,9 @@ This plugin relies on the third-party API2Convert service to convert MIDI files 
 = 1.1.0 =
 
 * Added conversion of MIDI to audio formats (MP4, WAV, WMA, M4A, AAC, FLAC).
+
+= 1.1.1 =
+
+* Improved loading of test MIDI files into the synthesizer.
 
 == Frequently Asked Questions ==
