@@ -1,14 +1,30 @@
 /**
- * Description: This library is able to play soundfonts (sf2 files) with the Web Audio API..
+ * Description: This library is able to play soundfonts (sf2 files) with the Web Audio API.
  *
  * @package     LiteWebSynth
  * @category    module js
  * @author      felixroos <https://github.com/felixroos/sfumato>
- * @copyright   sfumato
+ * @author      Oleg Klenitsky <https://adminkov.bcr.by/midi/>
  * @license     GPL-2.0-or-later
  */
 
 if (typeof AudioParam !== "undefined") {
+  /**
+  * Schedules a DAHDSR (Delay, Attack, Hold, Decay, Sustain, Release) envelope on an AudioParam.
+  *
+  * @since 1.0.0
+  *
+  * @param {number} time    The start time of the envelope in seconds.
+  * @param {number} min     The minimum parameter value (floor).
+  * @param {number} max     The maximum peak parameter value.
+  * @param {number} delay   The delay phase duration in seconds.
+  * @param {number} attack  The attack phase duration in seconds.
+  * @param {number} hold    The hold phase duration in seconds.
+  * @param {number} decay   The decay phase duration in seconds.
+  * @param {number} sustain The sustain level multiplier (0.0 to 1.0).
+  * @param {number} release The release phase duration in seconds.
+  * @return {Function} Callback function `(end, value)` to trigger the release phase.
+  */
   AudioParam.prototype.dahdsr = function(
     time,
     min,

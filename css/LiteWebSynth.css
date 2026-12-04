@@ -8,6 +8,59 @@
  * @license     GPL-2.0-or-later
  */
 
+.btn_synth, .btn_editor, .btn_sequencer, .btn_sequencer_tools, .btn_sequencer_export, .btn_sequencer_import,
+.btn_sequencer_examples, .btn_sequencer_blinking {
+  text-transform: none !important;
+}
+
+#appearance {
+  position: relative;
+  background-image: url("/wp-content/plugins/litewebsynth/img-ctrl/bg1.png");
+  background-repeat: no-repeat;
+  width: 985px;  /* Возвращаем родную ширину */
+  height: 275px; /* Возвращаем родную высоту */
+  margin: 0;
+  padding: 0px;
+  border-radius: 5px;
+  border: 1px solid black;
+}
+
+.midi_container {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+
+  position: relative !important;
+  width: 100% !important;
+  max-width: 985px !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+  box-sizing: border-box !important;
+}
+
+/* 1. Включаем отображение скроллбара для конкретного div */
+.scrollVertical::-webkit-scrollbar {
+  width: 10px; /* Задать ширину, иначе рамку не будет видно */
+}
+
+/* 2. Стилизуем дорожку (фон скроллбара) и задаем ей border */
+.scrollVertical::-webkit-scrollbar-track {
+  background: #f1f1f1;
+  border: 1px solid black; /* Левая рамка дорожки */
+}
+
+/* 3. Стилизуем бегунок (перетаскиваемый элемент) и задаем ему border */
+.scrollVertical::-webkit-scrollbar-thumb {
+  background: #888;
+  border: 1px solid #f1f1f1; /* Рамка вокруг бегунка для создания отступов */
+  border-radius: 4px; /* Скругление углов рамки */
+}
+
+/* 4. Эффект при наведении на бегунок */
+.scrollVertical::-webkit-scrollbar-thumb:hover {
+  background: #555;
+}
+
 .download {
   display:block;
   text-align:center;
@@ -17,6 +70,7 @@
   table-layout: fixed;
   width:50%;
   border: 1px solid black;
+  border-collapse: collapse;
   margin:0;
   font-family: 'Arial, Helvetica, sans-serif';
 }
@@ -34,60 +88,110 @@
   width: 100%;
 }
 #tblSoundFontsGS td, #tblSoundFontsXG td {
+  border: 1px solid black;
   padding:0 3px;
   height: 22px;
   overflow: hidden;
   white-space: nowrap;
   max-width: 0;
+  font-size: 14px;
 }
 #tblSoundFontsGS th, #tblSoundFontsXG th {
+  text-transform: none !important;
   text-align: center;
   padding:0;
   background:#F1F1F1;
+  font-size: 16px;
+  font-weight:bold;
 }
 .lbl_ver {
-  position: absolute;
-  left: 820px;
-  top:15px;
-  font-size: 18px;
-  color: #404040;
-  text-shadow: -1px -1px 0px rgba(155, 155, 155, 0.8), 1px 1px 0px rgba(0, 0, 0, 0.5);
+  position: absolute !important;
+  width: 160px !important;
+  height: 32px !important;
+  left: 820px !important;
+  top:15px !important;
+  font-size: 16px !important;
+  color: #404040 !important;
+  text-shadow: -1px -1px 0px rgba(155, 155, 155, 0.8), 1px 1px 0px rgba(0, 0, 0, 0.5) !important;
 }
 .lbl_ver:visited {
-color: #3c3c2c;
+color: #3c3c2c !important;
 }
-.slider_ch {
-  -webkit-appearance: none !important;
-  border: 0 !important;
-  outline: 0 !important;
-  padding:0 !important;
+
+input[type="range"].slider_ch {
+  -webkit-appearance: none !important; /* Отключает стандартный вид в Chrome/Safari */
+  -moz-appearance: none !important;    /* Отключает стандартный вид в Firefox */
+  appearance: none !important;
+  background: #444444;              /* Цвет самой дорожки */
   width: 32px !important;
-  height:2px !important;
+  height: 2px;                         /* Высота самой дорожки */
+  border: none !important;             /* Убирает рамки */
+  padding: 0 !important;               /* Убирает внутренние отступы темы */
+  outline: 0 !important;
+}
+
+/* 2. ПОЛЗУНОК ДЛЯ CHROME, SAFARI, EDGE, OPERA */
+input[type="range"].slider_ch::-webkit-slider-thumb {
+  -webkit-appearance: none !important;
+  appearance: none !important;
+  width: 5px !important;
+  height: 5px !important;
+  border-radius: 50% !important;
   background: #444444 !important;
+  cursor: pointer !important;
+  border: none !important;             /* Убирает контур */
+  margin-top: 1px;
 }
-.slider_ch::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: #444444;
-  cursor: pointer;
+
+/* 3. ПОЛЗУНОК ДЛЯ FIREFOX */
+input[type="range"].slider_ch::-moz-range-thumb {
+  -moz-appearance: none !important;
+  appearance: none !important;
+  width: 5px !important;
+  height: 5px !important;
+  border-radius: 50% !important;
+  background: #444444 !important;
+  cursor: pointer !important;
+  border: none !important;
 }
-.slider_ch::-moz-range-thumb {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: #444444;
-  cursor: pointer;
+
+input[type="range"].slider_mod {
+  -webkit-appearance: none !important; /* Отключает стандартный вид в Chrome/Safari */
+  -moz-appearance: none !important;    /* Отключает стандартный вид в Firefox */
+  appearance: none !important;
+  background: #444444;              /* Цвет самой дорожки */
+  width: 100% !important;
+  height: 2px;                         /* Высота самой дорожки */
+  border: none !important;             /* Убирает рамки */
+  padding: 0 !important;               /* Убирает внутренние отступы темы */
+  outline: 0 !important;
 }
-.slider_ch::-ms-thumb {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: #444444;
-  cursor: pointer;
+
+/* 2. ПОЛЗУНОК ДЛЯ CHROME, SAFARI, EDGE, OPERA */
+input[type="range"].slider_mod::-webkit-slider-thumb {
+  -webkit-appearance: none !important;
+  appearance: none !important;
+  width: 5px !important;
+  height: 5px !important;
+  border-radius: 50% !important;
+  background: #444444 !important;
+  cursor: pointer !important;
+  border: none !important;             /* Убирает контур */
+  margin-top: 1px;
 }
+
+/* 3. ПОЛЗУНОК ДЛЯ FIREFOX */
+input[type="range"].slider_mod::-moz-range-thumb {
+  -moz-appearance: none !important;
+  appearance: none !important;
+  width: 5px !important;
+  height: 5px !important;
+  border-radius: 50% !important;
+  background: #444444 !important;
+  cursor: pointer !important;
+  border: none !important;
+}
+
 .lbl_ch{
   font-size:12px;
   color:black;
@@ -105,24 +209,31 @@ color: #3c3c2c;
   vector-effect:non-scaling-stroke; /* not for FF */
 }
 #tbl_help, #tbl_help_tools, #tbl_common_ctrl{
+  font-size: 14px;
+  border-collapse: collapse;
+  border-spacing: 0;
+  width: 100%;
   margin:0;
 }
 #tbl_help th, #tbl_help td{
   padding: 1px 1px 1px 3px;
   border: 1px solid #767676;
-  word-break: break-all;
+  word-break: break-all !important;
+  word-break: keep-all !important;
   height: 19px;
 }
 #tbl_help_tools th, #tbl_help_tools td{
   padding: 1px 1px 1px 3px;
   border: 1px solid #767676;
-  word-break: break-all;
+  word-break: break-all !important;
+  word-break: keep-all !important;
   height: 19px;
 }
 #tbl_common_ctrl th, #tbl_common_ctrl td{
   padding: 1px 1px 1px 3px;
   border: 1px solid #767676;
-  word-break: break-all;
+  word-break: break-all !important;
+  word-break: keep-all !important;
   height: 19px;
 }
 #menuScaleTime_left{
@@ -199,6 +310,7 @@ color: #3c3c2c;
   height: 183px;
   width: 100%;
   font-size: 14px;
+  background-color: #E3E3E3;
 }
 .staveVerify, .staveAbout {
   display: flex;
@@ -217,10 +329,10 @@ color: #3c3c2c;
   line-height: 155px;
   padding: 5px;
   height: 183px;
-  width: 100%;
+  width: 100% !important;
   font-size: 14px;
 }
-.staveTrack, .staveExport, .staveReport {
+.staveTrack, .staveExport, .staveImport, .staveReport {
   display:flex;
   flex-direction: column;
   align-items: center;
@@ -229,7 +341,7 @@ color: #3c3c2c;
   overflow-x:hidden;
   overflow-y: hidden;
   height:183px;
-  width: 100%;
+  width: 100% !important;
   font-size: 14px;
 }
 .staveHelp, .staveExamples {
@@ -265,21 +377,21 @@ color: #3c3c2c;
   overflow-x:auto;
   overflow-y: hidden;
   height:183px;
-  width: 100%;
+  width: 100% !important;
   font-size: 14px;
 }
 .staveSetting {
-  display:flex;
-  justify-content: center;
-  align-items: center;
-  flex-direction: column-reverse;
-  line-height: 1.3;
-  overflow-x:auto;
-  overflow-y: hidden;
-  height:183px;
-  width: 100%;
-  font-size: 14px;
-  margin: 2px;
+  display:flex !important;
+  justify-content: center !important;
+  align-items: center !important;
+  flex-direction: column-reverse !important;
+  line-height: 1.3 !important;
+  overflow-x:auto !important;
+  overflow-y: hidden !important;
+  height:183px !important;
+  width: 100% !important;
+  font-size: 14px !important;
+  margin: 2px !important;
 }
 .noSelectedTrack{
   display:flex;
@@ -294,6 +406,7 @@ color: #3c3c2c;
   font-size: 14px;
 }
 #info_name_track, #banksTrackInfo, #instruments, #channels,#info_track_measure_notes {
+  width:100%;
   height: 160px;
   max-height: 160px;
   font-size: 14px;
@@ -303,28 +416,33 @@ color: #3c3c2c;
   border:none;
   background: #E3E3E3;
 }
-#track_info th, #tbl_export th, #midi_examples th, #tbl_report th {
-  height: 20px;
+#track_info th, #tbl_export th, #tbl_import th, #midi_examples th, #tbl_report th {
+  text-transform: none !important;
+  height: 20px !important;
+  border:1px solid black !important;
+  text-align: center !important;
+  font-size:14px !important;
+  padding:0 !important;
+  margin:0 !important;
+  background: #C3C3C3 !important;
+  font-family: 'Arial, Helvetica, sans-serif';
+}
+#track_info td, #midi_examples td, #tbl_export, #tbl_export td, #tbl_import, #tbl_import td, #tbl_report, #tbl_report td{
   border:1px solid black;
   font-size:14px;
   padding:0;
   margin:0;
-  background: #C3C3C3;
-  font-family: 'Arial, Helvetica, sans-serif';
-}
-#track_info td, #midi_examples td, #tbl_export, #tbl_export td, #tbl_report, #tbl_report td{
-  border:1px solid black;
-  font-size:16px;
-  padding:0;
-  margin:0;
   background: #E3E3E3;
 }
-#track_info, #tbl_export, #tbl_help, #midi_examples {
+#track_info, #tbl_export, #tbl_import, #tbl_help, #midi_examples, #tbl_report {
+  border-collapse: collapse; /* Сливает границы ячеек в одну линию */
+  border-spacing: 0;         /* Обнуляет расстояние между ячейками */
   height: 100%;
   margin-top:2px;
   margin-bottom: 0;
   font-family: 'Arial, Helvetica, sans-serif';
   font-size:16px;
+  width: 100%;
 }
 #track_info select {
   font-family: 'Arial, Helvetica, sans-serif';
@@ -359,145 +477,270 @@ color: #3c3c2c;
   background-color: #353530 !important;
 }
 .btn_synth {
-  font-weight: normal;
-  font-size: 12px;
-  height: 27px;
-  width: 70px;
-  display: inline-block;
-  border: 1px solid transparent;
+  font-weight: normal !important;
+  font-size: 12px !important;
+  height: 27px !important;
+  width: 70px !important;
+  display: inline-block !important;
+  border: 1px solid transparent !important;
   padding: 0 !important;
-  margin: 1px 1px;
-  color: #A0A378;
-  text-shadow: 1px 1px 1px #000;
-  border-radius: unset;
+  margin: 1px 1px !important;
+  color: #A0A378 !important;
+  text-shadow: 1px 1px 1px #000 !important;
+  border-radius: unset !important;
   outline: none !important;
   background-color: #353530 !important;
-  background-image: linear-gradient(to top left, rgba(0, 0, 0, .2), rgba(0, 0, 0, .2) 30%, rgba(0, 0, 0, 0));
-  box-shadow: inset 1px 1px 2px rgba(255, 255, 255, .6), inset -2px -2px 3px rgba(0, 0, 0, .6);
+  background-image: linear-gradient(to top left, rgba(0, 0, 0, .2), rgba(0, 0, 0, .2) 30%, rgba(0, 0, 0, 0)) !important;
+  box-shadow: inset 1px 1px 2px rgba(255, 255, 255, .6), inset -2px -2px 3px rgba(0, 0, 0, .6) !important;
 }
 .btn_synth:hover {
-  background-color: #A5A39D;
+  background-color: #50504A !important;
   cursor: pointer;
 }
 .btn_synth:active {
-  box-shadow: inset -2px -2px 3px rgba(200, 200, 200, .6), inset 2px 2px 3px rgba(0, 0, 0, .6);
+  box-shadow: inset -2px -2px 3px rgba(200, 200, 200, .6), inset 2px 2px 3px rgba(0, 0, 0, .6) !important;
 }
 .btn_synth:disabled {
-  opacity: 0.7;
+  opacity: 0.7 !important;
 }
 .btn_editor {
-  font-weight: normal;
-  font-size: 12px;
-  height: 25px;
-  width: 70px;
-  display: inline-block;
-  border: 1px solid transparent;
+  font-weight: normal !important;
+  font-size: 12px !important;
+  height: 25px !important;
+  width: 70px !important;
+  display: inline-block !important;
+  border: 1px solid transparent !important;
   padding: 0 !important;
-  margin: 1px 1px;
-  color: green;
-  text-shadow: 1px 1px 1px #000;
-  border-radius: unset;
+  margin: 1px 1px !important;
+  color: green !important;
+  text-shadow: 1px 1px 1px #000 !important;
+  border-radius: unset !important;
   outline: none !important;
   background-color: #B9B9B9 !important;
-  background-image: linear-gradient(to top left, rgba(0, 0, 0, .2), rgba(0, 0, 0, .2) 30%, rgba(0, 0, 0, 0));
-  box-shadow: inset 2px 2px 3px rgba(255, 255, 255, .6), inset -2px -2px 3px rgba(0, 0, 0, .6);
+  background-image: linear-gradient(to top left, rgba(0, 0, 0, .2), rgba(0, 0, 0, .2) 30%, rgba(0, 0, 0, 0)) !important;
+  box-shadow: inset 2px 2px 3px rgba(255, 255, 255, .6), inset -2px -2px 3px rgba(0, 0, 0, .6) !important;
 }
 .btn_editor:hover {
-  background-color: #A5A39D;
-  cursor: pointer;
+  background-color: #A5A39D !important;
+  cursor: pointer !important;
 }
 .btn_editor:active {
-  box-shadow: inset -2px -2px 3px rgba(200, 200, 200, .6), inset 2px 2px 3px rgba(0, 0, 0, .6);
+  box-shadow: inset -2px -2px 3px rgba(200, 200, 200, .6), inset 2px 2px 3px rgba(0, 0, 0, .6) !important;
 }
 .btn_editor:disabled {
-  opacity: 0.7;
+  opacity: 0.7 !important;
 }
-.btn_sequencer {
-  font-weight: normal;
-  font-size: 12px;
-  height: 27px;
-  width: 100px;
-  display: inline-block;
-  border: 1px solid transparent;
+
+.btn_sequencer_export, .btn_sequencer_import {
+  font-weight: normal !important;
+  font-size: 12px !important;
+  height: 22px !important;
+  width: 70px !important;
+  display: inline-block !important;
+  border: 1px solid transparent !important;
   padding: 0 !important;
-  margin: 1px 1px;
-  color: white;
-  text-shadow: 1px 1px 1px #000;
-  border-radius: unset;
+  margin-top: -2px !important;
+  color: white !important;
+  text-shadow: 1px 1px 1px #000 !important;
+  border-radius: unset !important;
   outline: none !important;
   background-color: #767676 !important;
-  background-image: linear-gradient(to top left, rgba(0, 0, 0, .2), rgba(0, 0, 0, .2) 30%, rgba(0, 0, 0, 0));
+  background-image: linear-gradient(to top left, rgba(0, 0, 0, .2), rgba(0, 0, 0, .2) 30%, rgba(0, 0, 0, 0)) !important;
+  box-shadow: inset 2px 2px 3px rgba(255, 255, 255, .6), inset -2px -2px 3px rgba(0, 0, 0, .6) !important;
+}
+.btn_sequencer_export:hover {
+  background-color: #A5A39D !important;
+  cursor: pointer !important;
+}
+.btn_sequencer_export:active {
+  box-shadow: inset -2px -2px 3px rgba(200, 200, 200, .6), inset 2px 2px 3px rgba(0, 0, 0, .6) !important;
+}
+.btn_sequencer_export:disabled {
+  opacity: 0.7 !important;
+}
+
+.btn_sequencer_examples {
+  font-weight: normal !important;
+  font-size: 12px !important;
+  height: 20px !important;
+  width: 70px !important;
+  display: inline-block !important;
+  border: 1px solid transparent !important;
+  padding: 0 !important;
+  margin: 1px 1px !important;
+  color: white !important;
+  text-shadow: 1px 1px 1px #000 !important;
+  border-radius: unset !important;
+  outline: none !important;
+  background-color: #767676 !important;
+  background-image: linear-gradient(to top left, rgba(0, 0, 0, .2), rgba(0, 0, 0, .2) 30%, rgba(0, 0, 0, 0)) !important;
+  box-shadow: inset 2px 2px 3px rgba(255, 255, 255, .6), inset -2px -2px 3px rgba(0, 0, 0, .6) !important;
+}
+.btn_sequencer_examples:hover {
+  background-color: #A5A39D !important;
+  cursor: pointer !important;
+}
+.btn_sequencer_examples:active {
+  box-shadow: inset -2px -2px 3px rgba(200, 200, 200, .6), inset 2px 2px 3px rgba(0, 0, 0, .6) !important;
+}
+.btn_sequencer_examples:disabled {
+  opacity: 0.7 !important;
+}
+
+.btn_sequencer_tools {
+  font-weight: normal !important;
+  font-size: 12px !important;
+  height: 27px !important;
+  width: 71px !important;
+  display: inline-block !important;
+  border: 1px solid transparent !important;
+  padding: 0 !important;
+  margin: 1px 1px !important;
+  color: white !important;
+  text-shadow: 1px 1px 1px #000 !important;
+  border-radius: unset !important;
+  outline: none !important;
+  background-color: #767676 !important;
+  background-image: linear-gradient(to top left, rgba(0, 0, 0, .2), rgba(0, 0, 0, .2) 30%, rgba(0, 0, 0, 0)) !important;
+  box-shadow: inset 2px 2px 3px rgba(255, 255, 255, .6), inset -2px -2px 3px rgba(0, 0, 0, .6);
+}
+.btn_sequencer_tools:hover {
+  background-color: #A5A39D !important;
+  cursor: pointer !important;
+}
+.btn_sequencer_tools:active {
+  box-shadow: inset -2px -2px 3px rgba(200, 200, 200, .6), inset 2px 2px 3px rgba(0, 0, 0, .6) !important;
+}
+.btn_sequencer_tools:disabled {
+  opacity: 0.7 !important;
+}
+
+.btn_sequencer_stave {
+  font-weight: normal !important;
+  font-size: 12px !important;
+  height: 24px !important;
+  width: 71px !important;
+  display: inline-block !important;
+  border: 1px solid transparent !important;
+  padding: 0 !important;
+  margin: 1px 1px !important;
+  color: white !important;
+  text-shadow: 1px 1px 1px #000 !important;
+  border-radius: unset !important;
+  outline: none !important;
+  background-color: #767676 !important;
+  background-image: linear-gradient(to top left, rgba(0, 0, 0, .2), rgba(0, 0, 0, .2) 30%, rgba(0, 0, 0, 0)) !important;
+  box-shadow: inset 2px 2px 3px rgba(255, 255, 255, .6), inset -2px -2px 3px rgba(0, 0, 0, .6);
+}
+.btn_sequencer_stave:hover {
+  background-color: #A5A39D !important;
+  cursor: pointer !important;
+}
+.btn_sequencer_stave:active {
+  box-shadow: inset -2px -2px 3px rgba(200, 200, 200, .6), inset 2px 2px 3px rgba(0, 0, 0, .6) !important;
+}
+.btn_sequencer_stave:disabled {
+  opacity: 0.7 !important;
+}
+
+.btn_sequencer_sf2Editor {
+  text-transform: none !important;
+  font-weight: normal !important;
+  font-size: 12px !important;
+  height: 19px !important;
+  width: 60px !important;
+  display: inline-block !important;
+  border: 1px solid transparent !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  color: white !important;
+  text-shadow: 1px 1px 1px #000 !important;
+  border-radius: unset !important;
+  outline: none !important;
+  background-color: #767676 !important;
+  background-image: linear-gradient(to top left, rgba(0, 0, 0, .2), rgba(0, 0, 0, .2) 30%, rgba(0, 0, 0, 0)) !important;
+  box-shadow: inset 2px 2px 3px rgba(255, 255, 255, .6), inset -2px -2px 3px rgba(0, 0, 0, .6) !important;
+}
+.btn_sequencer_sf2Editor:hover {
+  background-color: #A5A39D !important;
+  cursor: pointer !important;
+}
+.btn_sequencer_sf2Editor:active {
+  box-shadow: inset -2px -2px 3px rgba(200, 200, 200, .6), inset 2px 2px 3px rgba(0, 0, 0, .6) !important;
+}
+
+
+.btn_sequencer {
+  font-weight: normal !important;
+  font-size: 12px !important;
+  height: 27px !important;
+  width: 100px !important;
+  display: inline-block !important;
+  border: 1px solid transparent !important;
+  padding: 0 !important;
+  margin: 1px 1px !important;
+  color: white !important;
+  text-shadow: 1px 1px 1px #000 !important;
+  border-radius: unset !important;
+  outline: none !important;
+  background-color: #767676 !important;
+  background-image: linear-gradient(to top left, rgba(0, 0, 0, .2), rgba(0, 0, 0, .2) 30%, rgba(0, 0, 0, 0)) !important;
   box-shadow: inset 2px 2px 3px rgba(255, 255, 255, .6), inset -2px -2px 3px rgba(0, 0, 0, .6);
 }
 .btn_sequencer:hover {
-  background-color: #A5A39D;
-  cursor: pointer;
+  background-color: #A5A39D !important;
+  cursor: pointer !important;
 }
 .btn_sequencer:active {
-  box-shadow: inset -2px -2px 3px rgba(200, 200, 200, .6), inset 2px 2px 3px rgba(0, 0, 0, .6);
+  box-shadow: inset -2px -2px 3px rgba(200, 200, 200, .6), inset 2px 2px 3px rgba(0, 0, 0, .6) !important;
 }
 .btn_sequencer:disabled {
-  opacity: 0.7;
+  opacity: 0.7 !important;
 }
 .btn_sequencer_blinking {
-  font-weight: normal;
-  font-size: 12px;
-  height: 27px;
-  width: 100px;
-  display: inline-block;
-  border: 1px solid transparent;
+  font-weight: normal !important;
+  font-size: 12px !important;
+  height: 27px !important;
+  width: 100px !important;
+  display: inline-block !important;
+  border: 1px solid transparent !important;
   padding: 0 !important;
-  margin: 1px 1px;
-  color: white;
-  text-shadow: 1px 1px 1px #000;
-  border-radius: unset;
+  margin: 1px 1px !important;
+  color: white !important; /* Возвращаем !important, чтобы зафиксировать цвет */
+  text-shadow: 1px 1px 1px #000 !important;
+  border-radius: unset !important;
   outline: none !important;
   background-color: #767676 !important;
-  background-image: linear-gradient(to top left, rgba(0, 0, 0, .2), rgba(0, 0, 0, .2) 30%, rgba(0, 0, 0, 0));
+  background-image: linear-gradient(to top left, rgba(0, 0, 0, .2), rgba(0, 0, 0, .2) 30%, rgba(0, 0, 0, 0)) !important;
   box-shadow: inset 2px 2px 3px rgba(255, 255, 255, .6), inset -2px -2px 3px rgba(0, 0, 0, .6);
-  animation:blinkingText 0.8s infinite;
-}
-@keyframes blinkingText {
-  50%{  color: white;  }
-  100%{ color: #767676; }
-}
-#appearance {
-  position:relative;
-  background-image: url("/wp-content/plugins/litewebsynth/img-ctrl/bg1.png");
-  background-repeat: no-repeat;
-  width:985px;
-  height:275px;
-  margin:0;
-  padding:0px;
 
-  border-radius: 5px;
-  border: 1px solid black;
+  /* Меняем название анимации */
+  animation: blinkingOpacity 0.8s infinite linear !important;
 }
-.midi_container {
-  display: flex;
-  flex-direction: column;
-  width: 1000px !important;
-  max-width: 1000px !important;
-  padding:0;
-  margin:10px auto;
+
+@keyframes blinkingOpacity {
+  0%   { opacity: 1; }
+  50%  { opacity: 0.2; } /* Кнопка становится полупрозрачной */
+  100% { opacity: 1; }
 }
+
 #inform_panel{
-  display:flex;
-  justify-content: center;
-  align-items: center;
-  text-overflow: ellipsis;
-  overflow: hidden;
-  white-space: nowrap;
-  border: black 1px solid;
-  border-radius: 3px;
-  color:#A0A378;
-  padding: 0;
-  margin: 2px 2px 2px 0;
-  height: 27px;
-  width: 250px;
-  font-size: 16px;
-  box-shadow: inset -1px -1px 2px rgba(200, 200, 200, .6), inset 2px 2px 3px rgba(0, 0, 0, .6);
-  background-color: #2B2B27;
+  display:flex !important;
+  justify-content: center !important;
+  align-items: center !important;
+  text-overflow: ellipsis !important;
+  overflow: hidden !important;
+  white-space: nowrap !important;
+  border: black 1px solid !important;
+  border-radius: 3px !important;
+  color:#A0A378 !important;
+  padding: 0 !important;
+  margin: 2px 2px 2px 10px !important;
+  height: 27px !important;
+  width: 255px !important;
+  font-size: 14px !important;
+  box-shadow: inset -1px -1px 2px rgba(200, 200, 200, .6), inset 2px 2px 3px rgba(0, 0, 0, .6) !important;
+  background-color: #2B2B27 !important;
 }
 #sel_kbd{
   font-size:14px;
@@ -508,6 +751,9 @@ color: #3c3c2c;
 #oscs {
   margin-left: 5px;
   background-color: white;
+  padding:0;
+  width:30px;
+  height:18px;
 }
 #head_soundeditorGM {
   width: 500px;
@@ -523,6 +769,7 @@ color: #3c3c2c;
   background-color: #E3E3E3;
   margin:0;
   font-family: Arial, Helvetica, sans-serif;
+  border-collapse: collapse;
 }
 #soundeditorGM input {
   width: 35px;
@@ -536,46 +783,105 @@ color: #3c3c2c;
 #soundeditorGM th {
   padding:1px;
   cursor: pointer;
+  background-color: #C3C3C3;
+  border: 1px solid black;
+  width:48px;
+  height:30px;
 }
 #soundeditorGM td {
   line-height: 1.2;
   text-align:center;
   padding:1px;
+  border: 1px solid black;
+  height:37px;
 }
 
-#soundViewerGSXG {
+#soundEditorGSXG {
   font-size:12px;
   line-height: normal;
   font-family: Arial, Helvetica, sans-serif;
+  border-collapse: collapse;
   margin:0;
 }
-#soundViewerGSXG caption {
+#soundEditorGSXG caption {
   height:20px;
   width:720px;
-  background-color: #E3E3E3;
+  padding:0;
+  margin:0;
   position: sticky;
   top:0;
+  color:black;
+  background-color: #E3E3E3;
   border-top: 1px solid black;
-  border-right: 1px solid black;
 }
-#soundViewerGSXG thead {
+#soundEditorGSXG thead {
   height: 20px;
   width:720px;
-  background-color: #E3E3E3;
   margin:0;
   position: sticky;
   top:20px;
 }
-#soundViewerGSXG tbody {
+#soundEditorGSXG tbody {
   height:185px;
 }
-#soundViewerGSXG tfoot {
+#soundEditorGSXG th {
+  font-size: 12px;
+  background-color: #C3C3C3;
+}
+#soundEditorGSXG td {
+  margin: 0 6px;
+  padding:3px;
+  text-align: center;
+  white-space: nowrap;
+  background-color: #E3E3E3;
+  border: 1px solid black;
+}
+#soundEditorGSXG tfoot {
   height:20px;
   width:720px;
   text-align: left;
-  background-color: #E3E3E3;
   position: sticky;
   bottom: 0;
+}
+#sf2_badge {
+  display: inline-block;
+  width: 10px; height: 10px;
+  background-color: #5FBA7D;
+  border-radius: 50%;
+  margin-left: 3px;
+  vertical-align: middle;
+  transition: background-color 0.4s ease;
+}
+#descr_ul {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  height:246px;
+  padding: 0;
+  margin: 0;
+  line-height: 1;
+  font-size:14px;
+  color:black;
+  font-family: 'Arial, Helvetica, sans-serif';
+  cursor: pointer;
+}
+#banks {
+  display:flex;
+  flex-direction: column;
+  height: 187px;
+  width: 20%;
+  font-size: 14px;
+  border: solid #000; border-width: 1px 1px 0 0;
+  overflow: auto;
+}
+#presets {
+  display:flex;
+  flex-direction: column;
+  height: 187px;
+  width: 80%;
+  font-size: 14px;
+  border-top: 1px solid black;
+  overflow: auto;
 }
 
 #audiograph {
@@ -584,6 +890,16 @@ color: #3c3c2c;
   border: 1px solid #A0A378;
   background-color: #E3E3E3;
 }
+#canvas_imgs {
+  position:relative;
+  display:none;
+  left:365px;
+  top:25px;
+  width:260px;
+  height:300px;
+  z-index:-1;
+}
+
 #btns_osc {
   position: absolute;
   display: flex;
@@ -616,6 +932,7 @@ color: #3c3c2c;
 /* win_kbd, win_edit, audiograph, win_sequencer */
 #kbd, #win_edit, #audiograph, #win_sequencer{
   margin-top: 5px;
+  width:985px;
 }
 #sequencer_header input{
   font-family: Arial, Helvetica, sans-serif;
@@ -661,7 +978,7 @@ color: #3c3c2c;
         animation-delay: -0.8s;
 }
 
-@-webkit-keyframes sk-wave-stretch-delay {
+@keyframes sk-wave-stretch-delay {
   0%, 40%, 100% {
   -webkit-transform: scaleY(0.4);
           transform: scaleY(0.4);
@@ -672,13 +989,16 @@ color: #3c3c2c;
   }
 }
 
-@keyframes sk-wave-stretch-delay {
-  0%, 40%, 100% {
-  -webkit-transform: scaleY(0.4);
-          transform: scaleY(0.4);
-  }
-  20% {
-  -webkit-transform: scaleY(1);
-          transform: scaleY(1);
-  }
+#knobsMod {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr); /* Ровно 2 колонки одинаковой ширины */
+  gap: 10px; /* Отступы между всеми блоками */
+  margin: auto;
+  /*margin-bottom: 0;*/
+}
+input[type="checkbox"] {
+  accent-color: white;
+}
+input[type="radio"] {
+  accent-color: #808080;
 }

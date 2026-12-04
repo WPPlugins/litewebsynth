@@ -1,17 +1,34 @@
 /**
- * Description: Draw audioNodes of Synthesizer.
+ * Web Audio API Node Graph & Parameter Inspector Renderer for LiteWebSynth.
  *
- * @package     LiteWebSynth
- * @category    module js
- * @author      Oleg Klenitsky <https://adminkov.bcr.by/midi/>
- * @copyright   2024 Oleg Klenitsky
- * @license     GPL-2.0-or-later
+ * Draws the interactive routing diagram of active GM/GS/XG synthesis nodes,
+ * master AudioContext DSP chain nodes, interconnecting patch cables, and a
+ * real-time AudioParam property inspector panel on an HTML5 Canvas.
+ *
+ * @package    LiteWebSynth
+ * @subpackage AudioGraph
+ * @author     Oleg Klenitsky <https://adminkov.bcr.by/midi/>
+ * @copyright  2024 Oleg Klenitsky
+ * @license    GPL-2.0-or-later
+ * @since      1.0.0
  */
 
 "use strict";
 
+/**
+ * 2D rendering context for the audio node routing diagram canvas.
+ *
+ * @since 1.0.0
+ * @type {CanvasRenderingContext2D}
+ */
 var ctxGraph;
 
+/**
+ * 6x4 coordinate grid matrix used to position voice-level audio nodes on the canvas.
+ *
+ * @since 1.0.0
+ * @type {Array<Array<string>>}
+ */
 var GridNodes = [
   ["x0/y0", "x0/y1", "x0/y2", "x0/y3"],
   ["x1/y0", "x1/y1", "x1/y2", "x1/y3"],
@@ -21,6 +38,20 @@ var GridNodes = [
   ["x5/y0", "x5/y1", "x5/y2", "x5/y3"]
 ];
 
+/**
+ * Relative pin anchor offsets ('x,y') for input, AudioParam, and output ports of each node type.
+ *
+ * @since 1.0.0
+ * @type {Object}
+ * @property {Object} GainNode               Pin offsets for GainNode ('in', 'gain', 'out').
+ * @property {Object} OscillatorNode         Pin offsets for OscillatorNode ('f', 'd', 'out').
+ * @property {Object} AudioBufferSourceNode  Pin offsets for AudioBufferSourceNode ('b', 'd', 'out').
+ * @property {Object} StereoPannerNode       Pin offsets for StereoPannerNode ('in', 'pan', 'out').
+ * @property {Object} ConvolverNode          Pin offsets for ConvolverNode ('in', 'out').
+ * @property {Object} AnalyserNode           Pin offsets for AnalyserNode ('in', 'out').
+ * @property {Object} AudioDestinationNode   Pin offsets for AudioDestinationNode ('in').
+ * @property {Object} DynamicsCompressorNode Pin offsets for DynamicsCompressorNode ('in', 'th', 'kn', 'ra', 'at', 're', 'out').
+ */
 var Nodes_pins = {"GainNode": {"in": "0,25", "gain": "0,40", "out": "70,25"},
 									"OscillatorNode": {"f": "0,25", "d": "0,40", "out": "90,25"},
 									"AudioBufferSourceNode": {"b": "0,25", "d": "0,40", "out": "90,25"},
@@ -30,6 +61,12 @@ var Nodes_pins = {"GainNode": {"in": "0,25", "gain": "0,40", "out": "70,25"},
 									"AudioDestinationNode": {"in": "0,12"},
 									"DynamicsCompressorNode": {"in": "0,20", "th": "0,32", "kn": "0,42", "ra": "0,52", "at": "0,62", "re": "0,72", "out": "150,40"}};
 
+/**
+ * Bounding box dimensions ('x' width, 'y' height in pixels) for each rendered Web Audio node block.
+ *
+ * @since 1.0.0
+ * @type {Object}
+ */
 var Nodes_size = {"GainNode": {"x": "70", "y": "50"},
 									"OscillatorNode": {"x": "90", "y": "50"},
 									"AudioBufferSourceNode": {"x": "90", "y": "50"},
@@ -39,14 +76,35 @@ var Nodes_size = {"GainNode": {"x": "70", "y": "50"},
 									"AudioDestinationNode": {"x": "190", "y": "25"},
 									"DynamicsCompressorNode": {"x": "150", "y": "80"}};
 
-
+/**
+ * Active voice-level node positions on the canvas for hit-testing and line routing.
+ *
+ * @since 1.0.0
+ * @type {Array<Object>}
+ */
 var Nodes_pos    = [];
+
+/**
+ * Master AudioContext DSP node positions on the canvas for hit-testing and line routing.
+ *
+ * @since 1.0.0
+ * @type {Array<Object>}
+ */
 var NodesCtx_pos = [];
 
-function drawInfoBox(){
-	let AudioNodesPrm    = synth.getAudioNodesPrm();
-	let AudioNodesCtxPrm = synth.getAudioNodesCtxPrm();
-	let AllaudioNodesPrm = AudioNodesPrm.concat(AudioNodesCtxPrm);
+/**
+ * Renders the right-hand inspector sidebar on the audio graph canvas, displaying
+ * real-time properties and AudioParam values for the currently clicked Web Audio node,
+ * or SoundFont metadata when no node is selected in GS/XG mode.
+ *
+ * @since 1.0.0
+ * @async
+ * @return {Promise<void>}
+ */
+async function drawInfoBox(){
+	let AudioNodesPrm    = await synth.getAudioNodesPrm();
+	let AudioNodesCtxPrm = await synth.getAudioNodesCtxPrm();
+	let AllaudioNodesPrm = await AudioNodesPrm.concat(AudioNodesCtxPrm);
 
 	ctxGraph.fillStyle = "#C3C3C3";
 	ctxGraph.beginPath();
@@ -54,8 +112,6 @@ function drawInfoBox(){
 	ctxGraph.fill();
 
 	ctxGraph.font = "16px sans-serif";
-	//imgs
-  document.getElementById("canvas_imgs").style.display = "none";
 
 	if ("" == audiograph_node_click) {
 		if("GM" == standMidi){
@@ -345,7 +401,6 @@ function drawInfoBox(){
 
 				    break;
 				  case "DynamicsCompressorNode":
-						document.getElementById("canvas_imgs").setAttribute("style", "position: relative;left: 720px;top: -305px;z-index:1;display:block;");
 				  	ctxGraph.font = "bold 14px sans-serif";
 				  	ctxGraph.fillText("threshold: AudioParam", 725, 35);
 
@@ -498,8 +553,13 @@ function drawInfoBox(){
 	}
 	// console.log("Nodes_pos", Nodes_pos);
 }
+
 /**
- * Create Grid of Nodes on Diagram.
+ * Clears the audio graph canvas, draws the active program and note header labels,
+ * and computes pixel coordinates for the 6x4 node placement grid.
+ *
+ * @since 1.0.0
+ * @return {Promise<boolean>} Resolves to true once grid coordinates are initialized.
  */
 function createGridNodes(){
 	let head_audiograph_prog_num;
@@ -567,8 +627,14 @@ function createGridNodes(){
 	  return resolve(true);
 	});
 }
+
 /**
- * Create Diagram of AudioNodes.
+ * Orchestrates a full redraw of the Web Audio API routing diagram, including the
+ * placement grid, voice nodes, context DSP nodes, patch cables, and parameter info box.
+ *
+ * @since 1.0.0
+ * @async
+ * @return {Promise<void>}
  */
 async function audioNodesDiagram(){
 	Nodes_pos    = [];
@@ -585,8 +651,13 @@ async function audioNodesDiagram(){
 	await audioNodeCtxLinks();
 	await drawInfoBox();
 }
+
 /**
- * Drawing connections between audio nodes.
+ * Draws connecting lines between master AudioContext DSP nodes (master gain,
+ * convolver, reverb gain, compressor, analyser, and destination).
+ *
+ * @since 1.0.0
+ * @return {boolean} True upon completing line rendering.
  */
 function audioNodeCtxLinks(){
 	var audioNodesCtx = synth.getAudioNodesCtx();
@@ -598,8 +669,8 @@ function audioNodeCtxLinks(){
 	var node2_X2;
 	var node2_Y2;
 
-	//Удаляю эту связи и рисую ее вручную внизу этой функции
-	//т.к. связь проходит поверх двух узлов.
+	// I am removing this connection and drawing it manually below this function.
+	// since the connection passes over two nodes.
 	if (7 == audioNodesCtx.length) {
 		audioNodesCtx.splice(3, 1);
 	}
@@ -688,34 +759,39 @@ function audioNodeCtxLinks(){
 
 	return true;
 }
+
 /**
- * Drawing nodesName of audio nodes.
+ * Updates the `.osc_num` table cells in the GM Timbre Editor with the active
+ * Web Audio node identifiers (`osc` or `buf` + resource ID).
+ *
+ * @since 1.0.0
+ * @return {boolean} True if node names were updated, false if no active nodes exist.
  */
-function audioNodesProgName(){
+function audioNodesProgName() {
+  const audioNodesProg = synth.getAudioNodesProg();
+  if (!audioNodesProg) return false;
 
-	return new Promise((resolve, reject) => {
-		var audioNodesProg = synth.getAudioNodesProg();
-		var td_osc_num = document.getElementsByClassName("osc_num");
+  // We clear all .osc_num elements
+  [...document.getElementsByClassName("osc_num")].forEach(el => el.innerHTML = "");
 
-		if(undefined == audioNodesProg) return reject(false);
+  // Filling in the new values
+  audioNodesProg.forEach((item, i) => {
+    const [type, num] = item.node1.split(" ");
+    const prefix = type === "OscillatorNode" ? "osc" : type === "AudioBufferSourceNode" ? "buf" : "";
+    if (prefix && document.getElementsByClassName("osc_num")[i]) {
+      document.getElementsByClassName("osc_num")[i].innerHTML = prefix + num;
+    }
+  });
 
-		for (let i = 0; i < td_osc_num.length; i++) {
-		  td_osc_num[i].innerHTML = "";
-		}
-		for (let i = 0; i < audioNodesProg.length; i++) {
-			let arr = audioNodesProg[i].node1.split(" ");
-			if ("OscillatorNode" == arr[0]) {
-				td_osc_num[i].innerHTML = "osc" + arr[1];
-			}
-		  if ("AudioBufferSourceNode" == arr[0]) {
-				td_osc_num[i].innerHTML = "buf" + arr[1];
-			}
-		}
-		return resolve(true);
-	});
+  return true;
 }
+
 /**
- * Drawing connections between audio nodes.
+ * Draws connecting patch lines between voice-level oscillators, buffer sources,
+ * gain nodes, FM modulation targets, and stereo panners.
+ *
+ * @since 1.0.0
+ * @return {boolean|undefined} True upon completing line rendering, or undefined if no nodes exist.
  */
 function audioNodeLinks(){
 	var audioNodes = synth.getAudioNodes();
@@ -824,10 +900,16 @@ function audioNodeLinks(){
 
 	return true;
 }
+
 /**
- * [osc_or_buf description]
- * @param  {object} node      [description]
- * @param  {string} grid_node [description]
+ * Dispatches rendering of a source node to either `OscillatorNode` or `AudioBufferSourceNode`
+ * based on its node identifier string.
+ *
+ * @since 1.0.0
+ *
+ * @param {string} node      Node identifier string (e.g., 'OscillatorNode 123').
+ * @param {string} grid_node Target canvas coordinate string `'x,y'`.
+ * @return {void}
  */
 function osc_or_buf(node, grid_node){
 	var nameNode = node.split(" ");
@@ -841,8 +923,14 @@ function osc_or_buf(node, grid_node){
 	    break;
 	}
 }
+
 /**
- * Optimal placement of elements on the canvas
+ * Calculates optimal 6x4 grid positions for all active voice-level audio nodes
+ * (oscillators, buffer sources, envelope gains, channel gain, and stereo panner)
+ * and renders them on the canvas.
+ *
+ * @since 1.0.0
+ * @return {boolean|undefined} True if nodes were rendered, or undefined if no active voice exists.
  */
 function drawAudioNodes(){
 	var audioNodes = synth.getAudioNodes();
@@ -1011,8 +1099,13 @@ function drawAudioNodes(){
 	}
 	return true;
 }
+
 /**
- * Draw audioNodesCtx of Synthesizer.
+ * Places and renders all master AudioContext DSP chain nodes along the bottom row
+ * of the audio graph canvas.
+ *
+ * @since 1.0.0
+ * @return {boolean} True upon completing context node rendering.
  */
 function drawAudioNodesCtx(){
 	var audioNodesCtx = synth.getAudioNodesCtx();
@@ -1087,10 +1180,15 @@ function drawAudioNodesCtx(){
 
 	return true;
 }
+
 /**
- * [OscillatorNode description]
- * @param string name      Name of audioNode
- * @param string GridNodes Position X,Y
+ * Draws an `OscillatorNode` block with frequency, detune, and output pins on the canvas.
+ *
+ * @since 1.0.0
+ *
+ * @param {string} name      Node label including resource ID (e.g., 'OscillatorNode 42').
+ * @param {string} GridNodes Canvas coordinate string `'x,y'`.
+ * @return {void}
  */
 function OscillatorNode(name, GridNodes){
 	let ch = document.getElementById("ch");
@@ -1143,8 +1241,13 @@ function OscillatorNode(name, GridNodes){
 	ctxGraph.fill();
 	ctxGraph.stroke();
 }
+
 /**
- * [GraphStructureSF2 description]
+ * Draws a schematic block diagram illustrating SoundFont2 (SF2) preset, keyRange,
+ * active zone, generator, modulator, and sample buffer architecture in GS/XG mode.
+ *
+ * @since 1.0.0
+ * @return {void}
  */
 function GraphStructureSF2(){
 	ctxGraph.lineWidth = 0.5;
@@ -1204,22 +1307,22 @@ function GraphStructureSF2(){
 	ctxGraph.moveTo(150, 120);
 	ctxGraph.lineTo(190, 120);
 
-	//стрелка влево
+	//left arrow
 	ctxGraph.moveTo(155, 118);
 	ctxGraph.lineTo(150, 120);
 	ctxGraph.lineTo(155, 122);
 
-	//стрелка вправо
+	//right arrow
 	ctxGraph.moveTo(185, 118);
 	ctxGraph.lineTo(190, 120);
 	ctxGraph.lineTo(185, 122);
 
-	//стрелка влево
+	//left arrow
 	ctxGraph.moveTo(235, 178);
 	ctxGraph.lineTo(230, 180);
 	ctxGraph.lineTo(235, 182);
 
-	//стрелка вправо
+	//right arrow
 	ctxGraph.moveTo(105, 178);
 	ctxGraph.lineTo(110, 180);
 	ctxGraph.lineTo(105, 182);
@@ -1240,9 +1343,13 @@ function GraphStructureSF2(){
 }
 
 /**
- * [AudioBufferSourceNode description]
- * @param string name      Name of audioNode
- * @param string GridNodes Position X,Y
+ * Draws an `AudioBufferSourceNode` block with playbackRate, detune, and output pins on the canvas.
+ *
+ * @since 1.0.0
+ *
+ * @param {string} name      Node label including resource ID (e.g., 'AudioBufferSourceNode 15').
+ * @param {string} GridNodes Canvas coordinate string `'x,y'`.
+ * @return {void}
  */
 function AudioBufferSourceNode(name, GridNodes){
 	let ch = document.getElementById("ch");
@@ -1296,11 +1403,15 @@ function AudioBufferSourceNode(name, GridNodes){
 	ctxGraph.stroke();
 }
 
-
 /**
- * [GainNode description]
- * @param string name      Name of audioNode
- * @param string GridNodes Position X,Y
+ * Draws a `GainNode` block with audio input, gain AudioParam input, and output pins on the canvas.
+ *
+ * @since 1.0.0
+ *
+ * @param {string} name      Node label including resource ID (e.g., 'GainNode 88').
+ * @param {string} GridNodes Canvas coordinate string `'x,y'`.
+ * @param {string} [Ch]      Optional channel indicator flag ('Ch') to display the active MIDI channel.
+ * @return {void}
  */
 function GainNode(name, GridNodes, Ch) {
 
@@ -1356,10 +1467,15 @@ function GainNode(name, GridNodes, Ch) {
 	if(Ch) ctxGraph.fillText("Ch" + ch.value, 40+posX, 45+posY);
 
 }
+
 /**
- * [StereoPannerNode description]
- * @param string name      Name of audioNode
- * @param string GridNodes Position X,Y
+ * Draws a `StereoPannerNode` block with audio input, pan AudioParam input, and output pins on the canvas.
+ *
+ * @since 1.0.0
+ *
+ * @param {string} name      Node label including resource ID (e.g., 'StereoPannerNode 12').
+ * @param {string} GridNodes Canvas coordinate string `'x,y'`.
+ * @return {void}
  */
 function StereoPannerNode(name, GridNodes) {
 
@@ -1411,10 +1527,15 @@ function StereoPannerNode(name, GridNodes) {
 	ctxGraph.fill();
 	ctxGraph.stroke();
 }
+
 /**
- * [ConvolverNode description]
- * @param string name      Name of audioNode
- * @param string GridNodes Position X,Y
+ * Draws a `ConvolverNode` block with input and output pins on the canvas.
+ *
+ * @since 1.0.0
+ *
+ * @param {string} name      Node label including resource ID (e.g., 'ConvolverNode 5').
+ * @param {string} GridNodes Canvas coordinate string `'x,y'`.
+ * @return {void}
  */
 function ConvolverNode(name, GridNodes) {
 	GridNodes = GridNodes.split(",");
@@ -1451,10 +1572,16 @@ function ConvolverNode(name, GridNodes) {
 	ctxGraph.fill();
 	ctxGraph.stroke();
 }
+
 /**
- * [DynamicsCompressorNode description]
- * @param string name      Name of audioNode
- * @param string GridNodes Position X,Y
+ * Draws a `DynamicsCompressorNode` block with audio input, threshold, knee, ratio,
+ * attack, release AudioParam pins, and output pin on the canvas.
+ *
+ * @since 1.0.0
+ *
+ * @param {string} name      Node label including resource ID (e.g., 'DynamicsCompressorNode 9').
+ * @param {string} GridNodes Canvas coordinate string `'x,y'`.
+ * @return {void}
  */
 function DynamicsCompressorNode(name, GridNodes) {
 
@@ -1542,10 +1669,15 @@ function DynamicsCompressorNode(name, GridNodes) {
 	ctxGraph.fill();
 	ctxGraph.stroke();
 }
+
 /**
- * [AudioDestinationNode description]
- * @param string name      Name of audioNode
- * @param string GridNodes Position X,Y
+ * Draws the final `AudioDestinationNode` block with its input pin on the canvas.
+ *
+ * @since 1.0.0
+ *
+ * @param {string} name      Node label including resource ID (e.g., 'AudioDestinationNode 3').
+ * @param {string} GridNodes Canvas coordinate string `'x,y'`.
+ * @return {void}
  */
 function AudioDestinationNode(name, GridNodes) {
 	GridNodes = GridNodes.split(",");
@@ -1575,10 +1707,15 @@ function AudioDestinationNode(name, GridNodes) {
 	ctxGraph.fill();
 	ctxGraph.stroke();
 }
+
 /**
- * [AnalyserNode description]
- * @param string name      Name of audioNode
- * @param string GridNodes Position X,Y
+ * Draws an `AnalyserNode` block with input and output pins on the canvas.
+ *
+ * @since 1.0.0
+ *
+ * @param {string} name      Node label including resource ID (e.g., 'AnalyserNode 7').
+ * @param {string} GridNodes Canvas coordinate string `'x,y'`.
+ * @return {void}
  */
 function AnalyserNode(name, GridNodes) {
 

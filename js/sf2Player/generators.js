@@ -1,13 +1,19 @@
 /**
- * Description: This library is able to play soundfonts (sf2 files) with the Web Audio API..
+ * Description: This library is able to play soundfonts (sf2 files) with the Web Audio API.
  *
  * @package     LiteWebSynth
  * @category    module js
  * @author      felixroos <https://github.com/felixroos/sfumato>
- * @copyright   sfumato
+ * @author      Oleg Klenitsky <https://adminkov.bcr.by/midi/>
  * @license     GPL-2.0-or-later
  */
 
+/**
+ * Map of SoundFont 2 (SF2) generator indices to their string identifiers.
+ *
+ * @since 1.0.0
+ * @type {Object<number, string>}
+ */
 const generators = {
   0: "startAddrOffset",
   1: "endAddrOffset",
@@ -34,12 +40,12 @@ const generators = {
   22: "freqModLFO",
   23: "delayVibLFO",
   24: "freqVibLFO",
-  25: "delayModEnv", // timecents: delay until attackphase starts. default: -12000
-  26: "attackModEnv", // timecents: attack time. default: -12000
-  27: "holdModEnv", // timecents: hold time. default: -12000
-  28: "decayModEnv", // timecents: decay time. default: -12000
-  29: "sustainModEnv", // in 0.1% units: sustain level. default: 0 = full level, per mille, clamp(0, 1000),
-  30: "releaseModEnv", // timecents: decay time. default: -12000
+  25: "delayModEnv",         // timecents: delay until attackphase starts. default: -12000
+  26: "attackModEnv",        // timecents: attack time. default: -12000
+  27: "holdModEnv",          // timecents: hold time. default: -12000
+  28: "decayModEnv",         // timecents: decay time. default: -12000
+  29: "sustainModEnv",       // in 0.1% units: sustain level. default: 0 = full level, per mille, clamp(0, 1000),
+  30: "releaseModEnv",       // timecents: decay time. default: -12000
   31: "keyNumToModEnvHold",
   32: "keyNumToModEnvDecay",
   33: "delayVolEnv",
@@ -72,15 +78,18 @@ const generators = {
   60: "endOper"
 }
 
-const defaultGeneratorValues = Object.fromEntries(
-  Object.entries(DEFAULT_GENERATOR_VALUES).map(([key, value]) => [
-    generators[key],
-    value
-  ])
-)
-
-// export const getGeneratorValue(generator: string, preset, ) {
-
+/**
+ * Calculates the resolved value for a specific SoundFont generator across instrument and preset zones.
+ *
+ * @since 1.0.0
+ *
+ * @param {number} index      The numeric index of the SF2 generator.
+ * @param {Object} izone      The active instrument zone object.
+ * @param {Object} instrument The parent instrument object containing optional global zones.
+ * @param {Object} pzone      The active preset zone object.
+ * @param {Object} preset     The parent preset object containing optional global zones.
+ * @return {number} The combined absolute and relative generator value.
+ */
 const getGeneratorValue = (index, izone, instrument, pzone, preset) => {
   /*
 8.5 Precedence and Absolute and Relative values.
@@ -129,11 +138,28 @@ value of 3600 timecents or 8 seconds attack time.
   return absoluteValue + relativeValue
 }
 
+/**
+ * Checks whether a default value exists for a given SoundFont generator index.
+ *
+ * @since 1.0.0
+ *
+ * @param {number|string} index The generator index to check.
+ * @return {boolean} True if a default value is defined, false otherwise.
+ */
 const hasDefaultValue = index => {
   return DEFAULT_GENERATOR_VALUES[index] !== undefined
 }
-// console.log('DEFAULT_GENERATOR_VALUES',DEFAULT_GENERATOR_VALUES);
 
+/**
+ * Collects and resolves all applicable generator values for an instrument/preset zone pair.
+ *
+ * @since 1.0.0
+ *
+ * @param {Object} izone  The active instrument zone object.
+ * @param {Object} pzone  The active preset zone object.
+ * @param {Object} preset The parent preset object.
+ * @return {Object<string, number>} Object mapping generator names to their computed values.
+ */
 const getGeneratorValues = (izone, pzone, preset) => {
   return Object.fromEntries(
     Array.from(

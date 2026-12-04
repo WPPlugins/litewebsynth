@@ -90,8 +90,8 @@
   flex-direction: column;
   align-items: center;
 }
-/* 1. Настройка самого контейнера прогресс-бара */
-#progressBar {
+/*Настройка самого контейнера прогресс-бара для загрузки SF2*/
+#progressBarSF2 {
   width: 240px;
   height: 20px;
   -webkit-appearance: none;
@@ -104,33 +104,74 @@
 }
 
 /* 2. Магия для Chrome/Edge/Opera: красим пустую подложку в черный цвет */
-#progressBar::-webkit-progress-bar {
+#progressBarSF2::-webkit-progress-bar {
   background-color: #000000;
   border-radius: 1px;
 }
 
 /* 3. Ваша заполненная часть с градиентом (остается без изменений) */
-#progressBar::-webkit-progress-value {
+#progressBarSF2::-webkit-progress-value {
   background: linear-gradient(90deg, #205B5C 0%, #3E9495 100%);
   border-radius: 1px;
 }
 
 /* 4. Для поддержки браузера Firefox (на всякий случай) */
-#progressBar::-moz-progress-bar {
+#progressBarSF2::-moz-progress-bar {
   background: linear-gradient(90deg, #205B5C 0%, #3E9495 100%);
   border-radius: 1px;
 }
 /* Контейнер для точного позиционирования элементов друг над другом */
-.progress-wrapper {
+.progress-wrapperSF2 {
   position: relative;
   width: 240px; /* Ширина вашего progressBar */
   --p: 0%;      /* Переменная для хранения текущего процента */
 }
 
+
+/*Настройка самого контейнера прогресс-бара для загрузки аудио*/
+#progressBarAudio {
+  width: 170px;
+  height: 20px;
+  margin-left: 5px;
+  -webkit-appearance: none;
+  appearance: none;
+  border-radius: 1px;
+  border: none;
+
+  /* Делаем базовый фон черным (для Firefox) */
+  background-color: #000000;
+}
+
+/* 2. Магия для Chrome/Edge/Opera: красим пустую подложку в черный цвет */
+#progressBarAudio::-webkit-progress-bar {
+  background-color: #000000;
+  border-radius: 1px;
+}
+
+/* 3. Ваша заполненная часть с градиентом (остается без изменений) */
+#progressBarAudio::-webkit-progress-value {
+  background: linear-gradient(90deg, #205B5C 0%, #3E9495 100%);
+  border-radius: 1px;
+}
+
+/* 4. Для поддержки браузера Firefox (на всякий случай) */
+#progressBarAudio::-moz-progress-bar {
+  background: linear-gradient(90deg, #205B5C 0%, #3E9495 100%);
+  border-radius: 1px;
+}
+/* Контейнер для точного позиционирования элементов друг над другом */
+.progress-wrapperAudio {
+  visibility: hidden;
+  position: relative;
+  width: 168px; /* Ширина вашего progressBar */
+  --p: 0%;      /* Переменная для хранения текущего процента */
+}
+
+
+
 /* Базовый текст над прогрессом (тот, что еще НЕ дополз) */
 .text-base {
   position: absolute;
-  bottom: -6px;
   left: 0;
   width: 100%;
   text-align: center;
@@ -141,7 +182,6 @@
 /* Текст внутри прогресса (тот, под которым полоска УЖЕ доползла) */
 .text-filled {
   position: absolute;
-  bottom: -6px;
   left: 0;
   width: 100%;
   text-align: center;
@@ -204,15 +244,24 @@
   font-weight: normal;
   align-content: center;
   flex-wrap: wrap;
-  /*margin-top: -10px;*/
+  margin-top: -10px;
+}
+#process_report {
+  height: 20px;
+  margin-top: 30px;
+  text-align: center;
+}
+#process_report_add {
+  padding-top: 20px;
 }
 #process {
 	height: 20px;
+  margin-top: 20px;
   text-align: center;
-}
-.progress_child div {
-	box-sizing: content-box;
 }
 #process_add {
   padding-top: 20px;
+}
+.progress_child div {
+	box-sizing: content-box;
 }

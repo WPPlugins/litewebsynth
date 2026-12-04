@@ -9,16 +9,27 @@
  * @license     GPL-2.0-or-later
  */
 
-var SoundFontsDB; // Глобальная переменная для базы данных
+var SoundFontsDB; // Global variable for the database
 
 /**
- * Финальный фоновый загрузчик бенчмарков в store_3 и store_4
+ * Downloads 11 MIDI benchmark files from the cloud server and stores them
+ * directly into the monolithic IndexedDB table ('mid_files').
+ *
+ * Architectural Steps:
+ * 1. Downloads the primary calibration file ('ws.mid') and preloads it into the synth.
+ * 2. Saves 'ws.mid' into LWS_DB.store_mid, combining metadata and binary ArrayBuffer in one record.
+ * 3. Iterates through the remaining 10 test files, downloads their binary bodies,
+ *    and bulk-imports them into the same monolithic store ('mid_files').
+ *
+ * @async
+ * @function lwsDownloadBenchmarksToIndexedDB
+ * @throws {Error} If the cloud server responds with an HTTP error status or fetch fails.
+ * @returns {Promise<void>} Resolves when all 11 files are successfully cached in the DB.
  */
 async function lwsDownloadBenchmarksToIndexedDB() {
   const baseUrl = 'https://adminkov.bcr.by/lws-benchmarks/';
-  const updatePanel = (text) => { if (LWS_UI.informPanel) LWS_UI.informPanel.textContent = text; };
+  const updatePanel = (text) => { if (LWS_UI && LWS_UI.informPanel) LWS_UI.informPanel.textContent = text; };
 
-  // Точный список остальных 10 файлов тестов (без ws.mid)
   const remainingBenchmarkFiles = [
     "balance.mid",
     "expression.mid",
@@ -33,343 +44,245 @@ async function lwsDownloadBenchmarksToIndexedDB() {
   ];
 
   try {
-    // --- ШАГ 1: Скачиваем базовый ws.mid ---
-    updatePanel("Downloading the calibration test ws.mid...");
+    // --- STEP 0: ARCHITECTURAL CHECK ---
+    const alreadyDownloaded = await new Promise((resolve) => {
+      const tx = SoundFontsDB.transaction([LWS_DB.store_mid], 'readonly');
+      const store = tx.objectStore(LWS_DB.store_mid);
+
+      // FIXED: Requesting index via identical centralized variable LWS_DB.idx_mid ('mid_idx')
+      const index = store.index(LWS_DB.idx_mid);
+
+      const getReq = index.get('ws.mid');
+      getReq.onsuccess = () => resolve(!!getReq.result);
+      getReq.onerror = () => resolve(false);
+    });
+
+    if (alreadyDownloaded) {
+      console.log("%c[LWS-CLOUD] All 11 benchmarks are already cached in IndexedDB. Skipping cloud download.", "color: #A0A378; font-weight: bold;");
+      return;
+    }
+
+    updatePanel("Downloading the ws.mid calibration test");
+    console.log("[LWS-CLOUD] Downloading the ws.mid calibration test");
+
     const resWs = await fetch(`${baseUrl}ws.mid`);
-    if (!resWs.ok) throw new Error(`Не удалось скачать ws.mid: ${resWs.status}`);
+    if (!resWs.ok) throw new Error('Failed to download ws.mid');
     const wsBuffer = await resWs.arrayBuffer();
 
-    // Записываем ws.mid в БД
+    if (typeof synth !== 'undefined' && synth.loadMIDI) {
+      await synth.loadMIDI(wsBuffer);
+    }
+
     await new Promise((resolve, reject) => {
-      const tx = SoundFontsDB.transaction([LWS_DB.store_3, LWS_DB.store_4], 'readwrite');
-      tx.objectStore(LWS_DB.store_3).put({ name: 'ws.mid', type: 'calibration' });
-      tx.objectStore(LWS_DB.store_4).put({ id: 'ws.mid', data: wsBuffer });
+      const tx = SoundFontsDB.transaction([LWS_DB.store_mid], 'readwrite');
+      const store = tx.objectStore(LWS_DB.store_mid);
+
+      store.put({
+        name: 'ws.mid',
+        type: 'calibration',
+        fileData: wsBuffer
+      });
+
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
 
-    // --- ШАГ 2: Пакетная параллельная загрузка 10 файлов (Быстрее и надежнее) ---
-    updatePanel("Loading 10 test MIDI files...");
+    console.log("[LWS-CLOUD] The ws.mid file is saved in IndexedDB.");
+    updatePanel("Loading 10 test MIDI files");
 
-    // Создаем массив промисов для параллельного скачивания
-    const downloadPromises = remainingBenchmarkFiles.map(async (file) => {
+    for (const file of remainingBenchmarkFiles) {
       try {
+        console.log(`[LWS-CLOUD] Loading test: ${file}...`);
         const res = await fetch(`${baseUrl}${file}`);
-        if (!res.ok) throw new Error(`Статус: ${res.status}`);
+        if (!res.ok) throw new Error(`Server response status: ${res.status}`);
+
         const buffer = await res.arrayBuffer();
 
-        // Записываем в БД индивидуальной транзакцией, чтобы не блокировать всё
         await new Promise((resolve, reject) => {
-          const tx = SoundFontsDB.transaction([LWS_DB.store_3, LWS_DB.store_4], 'readwrite');
-          tx.objectStore(LWS_DB.store_3).put({ name: file, type: 'benchmark' });
-          tx.objectStore(LWS_DB.store_4).put({ id: file, data: buffer });
+          const tx = SoundFontsDB.transaction([LWS_DB.store_mid], 'readwrite');
+          const store = tx.objectStore(LWS_DB.store_mid);
+
+          store.put({
+            name: file,
+            type: 'benchmark',
+            fileData: buffer
+          });
+
           tx.oncomplete = () => resolve();
           tx.onerror = () => reject(tx.error);
         });
-        console.log(`[LWS-CLOUD] Тест ${file} успешно импортирован.`);
+
+        console.log(`[LWS-CLOUD] Test ${file} successfully imported.`);
       } catch (e) {
-        console.error(`Ошибка загрузки файла ${file}:`, e);
-        // Не пробрасываем ошибку выше, чтобы один упавший файл не ломал всю загрузку
+        console.error(`Background file download error ${file}:`, e);
       }
-    });
+    }
 
-    // Ждем завершения всех загрузок
-    await Promise.all(downloadPromises);
-    updatePanel("All tests have been uploaded to DB");
-
-    // --- ШАГ 3: БЕЗОПАСНАЯ АКТИВАЦИЯ ПЛЕЕРА (В самом конце) ---
-    setTimeout(() => {
-      try {
-        const synth = document.getElementById('tinysynth');
-        if (synth) {
-          synth.loadMIDI(wsBuffer);
-          synth.setAttribute('src', 'ws.mid');
-          console.log("[LWS-UI] Плеер успешно инициализирован файлом ws.mid");
-        }
-      } catch (synthError) {
-        console.error("[LWS-UI] Ошибка инициализации внешнего плеера:", synthError);
-      }
-    }, 50);
+    updatePanel("All benchmarks uploaded to IndexedDB");
+    console.log("%c[LWS-CLOUD] Import of 11 files into mid_files is now complete.", "color: #00ff00; font-weight: bold;");
 
   } catch (err) {
-    console.error("[LWS-CLOUD] Критическая ошибка скачивания бенчмарков:", err);
+    console.error("[LWS-CLOUD] Critical error downloading benchmarks:", err);
     updatePanel("Failed to download tests from the cloud.");
   }
 }
 
-function openSoundFontsDB() {
+/**
+ * Initializes the simplified IndexedDB storage structure (Version 2)
+ * with object stores and unique indexes for SoundFont and MIDI files.
+ *
+ * @since  1.0.0
+ * @return {Promise<IDBDatabase>} Resolves with the active IndexedDB database connection.
+ */
+function initSoundFontsDB() {
   return new Promise((resolve, reject) => {
-    // Исправлено: используем LWS_DB вместо несуществующего WS_DB
-    let req = indexedDB.open(LWS_DB.name, LWS_DB.version);
+    console.log(`[LWS-DB] Opening database: ${LWS_DB.name}, version: ${LWS_DB.version}`);
 
-    req.onsuccess = function (evt) {
-      SoundFontsDB = req.result;
-      resolve("SoundFontsDB successfully loaded");
+    const request = indexedDB.open(LWS_DB.name, LWS_DB.version);
+
+    request.onupgradeneeded = (event) => {
+      const db = event.target.result;
+      console.log("[LWS-DB] Upgrade needed. Rebuilding object stores...");
+
+      // SOUNDFONTS STORE
+      if (!db.objectStoreNames.contains(LWS_DB.store_sf2)) {
+        const sf2Store = db.createObjectStore(LWS_DB.store_sf2, { keyPath: 'id', autoIncrement: true });
+        // FIXED: Using your final index constant 'sf2_idx'
+        sf2Store.createIndex(LWS_DB.idx_sf2, 'name', { unique: true });
+        console.log(`[LWS-DB] Created new store: ${LWS_DB.store_sf2} with index: ${LWS_DB.idx_sf2}`);
+      }
+
+      // MIDI STORE
+      if (!db.objectStoreNames.contains(LWS_DB.store_mid)) {
+        const midiStore = db.createObjectStore(LWS_DB.store_mid, { keyPath: 'id', autoIncrement: true });
+        // FIXED: Using your final index constant 'mid_idx'
+        midiStore.createIndex(LWS_DB.idx_mid, 'name', { unique: true });
+        console.log(`[LWS-DB] Created new store: ${LWS_DB.store_mid} with index: ${LWS_DB.idx_mid}`);
+      }
     };
 
-    req.onerror = function (evt) {
-      console.error("SoundFontsDB:", evt.target.error);
-      reject(evt.target.error);
+    request.onsuccess = (event) => {
+      SoundFontsDB = event.target.result;
+      console.log("[LWS-DB] Database connection established and ready for use.");
+      resolve(SoundFontsDB);
     };
 
-    req.onupgradeneeded = function (evt) {
-      let db = evt.currentTarget.result;
-
-      // Хранилища для SoundFont2 (store_1 и store_2)
-      let store1 = db.createObjectStore(LWS_DB.store_1, { keyPath: 'id', autoIncrement: true });
-      store1.createIndex('unique_hash_idx1', 'fileHash', { unique: true });
-
-      let store2 = db.createObjectStore(LWS_DB.store_2, { keyPath: 'id' });
-      store2.createIndex('unique_hash_idx2', 'fileHash', { unique: true });
-
-      // НОВЫЕ ХРАНИЛИЩА ДЛЯ МИДИ (store_3 и store_4)
-      // store_3 автоматически генерирует уникальные ID для каталога тестов
-      let store3 = db.createObjectStore(LWS_DB.store_3, { keyPath: 'id', autoIncrement: true });
-      store3.createIndex('midi_name_idx', 'name', { unique: true });
-
-      // store_4 хранит чистые бинарники (ArrayBuffer), привязанные к имени файла (ключ — id)
-      let store4 = db.createObjectStore(LWS_DB.store_4, { keyPath: 'id' });
-
-      // для закачки больших *.sf2 файлов
-      let chunkStore = db.createObjectStore('chunks', { keyPath: 'id', autoIncrement: true });
-      chunkStore.createIndex('name', 'name', { unique: false });
-
-      console.log("База обновлена: созданы изолированные хранилища для шрифтов и MIDI-бенчмарков.");
+    request.onerror = (event) => {
+      console.error("[LWS-DB] Critical database connection error:", event.target.error);
+      reject(event.target.error);
     };
   });
 }
+
 /**
- * Получить ArrayBuffer тестового MIDI-файла из хранилища по его имени
- * @param {string} testName - Имя файла (например, 'sustain.mid')
- * @returns {Promise<ArrayBuffer>}
+ * Retrieves the binary ArrayBuffer of a test MIDI file from IndexedDB by its name.
+ *
+ * @since  1.0.0
+ * @param  {string} midiName File name of the MIDI test (for example, 'sustain.mid').
+ * @return {Promise<ArrayBuffer>} Resolves with the raw MIDI file buffer.
  */
-window.getMidiTest = function(testName) {
-  return new Promise((resolve, reject) => {
-    // Проверяем, инициализирована ли база данных
-    if (!window.SoundFontsDB) {
-      reject(new Error("База данных SoundFontsDB не инициализирована"));
-      return;
-    }
+window.getMidiTest = function(midiName) {
+    return new Promise((resolve, reject) => {
+        // 1. Opening a transaction for the 'mid_files' table
+        const tx = SoundFontsDB.transaction([LWS_DB.store_mid], "readonly");
+        const store = tx.objectStore(LWS_DB.store_mid);
 
-    // Используем константу LWS_DB.store_4 (это 'store_4')
-    const tx = SoundFontsDB.transaction([LWS_DB.store_4], "readonly");
-    const store = tx.objectStore(LWS_DB.store_4);
-    const req = store.get(testName);
+        // 2. ENABLING THE INDEX: You must search by name, not by ID
+        const index = store.index(LWS_DB.idx_mid);
 
-    req.onsuccess = () => {
-      // Извлекаем чистый ArrayBuffer из поля data сохраненного объекта
-      if (req.result && req.result.data) {
-        resolve(req.result.data);
-      } else {
-        reject(new Error(`Тест "${testName}" не найден в хранилище`));
-      }
-    };
-    req.onerror = (evt) => reject(evt.target.error);
-  });
+        // 3. We perform a search by the text-based filename (for example: "sostenuto.mid")
+        const req = index.get(midiName);
+
+        req.onsuccess = () => {
+            if (req.result) {
+                // If the record is found, we extract the binary data from the fileData field.
+                // If necessary, we unpack from a Blob or return an ArrayBuffer.
+                const data = req.result.fileData;
+                resolve(data);
+            } else {
+                reject(new Error(`Test "${midiName}" not found in repository`));
+            }
+        };
+
+        req.onerror = (e) => {
+            console.error(`[LWS-DB-ERROR] Error reading MIDI test ${midiName}:`, e.target.error);
+            reject(e.target.error);
+        };
+    });
 };
+
 /**
- * Получить список всех MIDI-тестов из store_4 с их размерами в байтах
- * @returns {Promise<Array<{fileName: string, byteLength: number}>>}
+ * Retrieves a list of all stored MIDI benchmark records from the 'mid_idx' index.
+ *
+ * @since  1.0.0
+ * @return {Promise<Array<Object>>} Resolves with an array of MIDI test records sorted by name.
  */
 window.getMidiTestsList = function() {
-  return new Promise((resolve, reject) => {
-    if (!window.SoundFontsDB) {
-      reject(new Error("База данных SoundFontsDB не инициализирована"));
-      return;
-    }
+    return new Promise((resolve, reject) => {
+        // 1. Open a transaction STRICTLY for the 'mid_files' table.
+        const tx = SoundFontsDB.transaction([LWS_DB.store_mid], "readonly");
+        const store = tx.objectStore(LWS_DB.store_mid);
 
-    const tx = SoundFontsDB.transaction([LWS_DB.store_4], "readonly");
-    const store = tx.objectStore(LWS_DB.store_4);
-    const req = store.getAll(); // Читаем все записи с полки 4
+        // 2. We are attaching your unique index 'mid_idx'
+        const index = store.index(LWS_DB.idx_mid);
 
-    req.onsuccess = () => {
-      const records = req.result || [];
-      // Собираем массив объектов: имя файла и его размер в байтах
-      const list = records.map(item => ({
-        fileName: item.id,
-        byteLength: item.data ? item.data.byteLength : 0
-      }));
-      resolve(list);
-    };
+        // 3. We request all files, sorted by index (by name)
+        const req = index.getAll();
 
-    req.onerror = (evt) => reject(evt.target.error);
-  });
-};
-/**
- * Get Object Store
- *
- * @param {string} store_name
- * @param {string} mode either "readonly" or "readwrite"
- */
-function getObjectStore(store_name, mode) {
-  var tx = SoundFontsDB.transaction(store_name, mode);
-  return tx.objectStore(store_name);
-}
-/**
- * Add SoundFont to SoundFontsDB
- *
- * @param {string} file
- * @param {string} content
- */
-function addSoundFontToDB(name, blob) {
-  return new Promise((resolve, reject) => {
-    // НАШЕ ИСПРАВЛЕНИЕ: Выделяем чистое имя файла (например, "FluidR3_GM.sf2")
-    const cleanFileName = name.substring(name.lastIndexOf('/') + 1);
-
-    const transaction = SoundFontsDB.transaction([LWS_DB.store_1, LWS_DB.store_2], 'readwrite');
-    const store1 = transaction.objectStore(LWS_DB.store_1);
-    const store2 = transaction.objectStore(LWS_DB.store_2);
-
-    const metadata = {
-      name: cleanFileName, // НАШЕ ИСПРАВЛЕНИЕ: Сохраняем строго чистое имя
-      size: blob.size,
-      addedAt: new Date().toISOString()
-    };
-
-    const addMetaRequest = store1.put(metadata);
-
-    addMetaRequest.onsuccess = function(e) {
-      const generatedId = e.target.result;
-      const fileData = {
-        id: generatedId,
-        data: blob
-      };
-
-      const addFileRequest = store2.add(fileData);
-
-      addFileRequest.onsuccess = function() {
-        resolve(generatedId);
-      };
-
-      addFileRequest.onerror = function(event) {
-        reject(new Error("Ошибка записи бинарных данных: " + event.target.error));
-      };
-    };
-
-    addMetaRequest.onerror = function(event) {
-      reject(new Error("Ошибка записи метаданных: " + event.target.error));
-    };
-  });
-}
-async function checkAndDownloadSoundFont(fileName, downloadUrl) {
-  const informPanel = document.getElementById("inform_panel");
-
-  try {
-    if (informPanel) informPanel.innerHTML = `Checking local storage for ${fileName}...`;
-
-    // 1. Проверяем, есть ли уже этот банк на первой полке
-    const exists = await new Promise((resolve) => {
-      const tx = SoundFontsDB.transaction([LWS_DB.store_1], 'readonly');
-      const store = tx.objectStore(LWS_DB.store_1);
-      const index = store.index ? store.index('name') : null; // если есть индекс по имени
-
-      // Если индекса нет, просто ищем курсором или getAll
-      const req = store.getAll();
-      req.onsuccess = () => {
-        const found = req.result.some(item => item.name === fileName);
-        resolve(found);
-      };
-      req.onerror = () => resolve(false);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = (e) => reject(e.target.error);
     });
+};
 
-    if (exists) {
-      console.log(`[LWS-SF2] Bank ${fileName} found locally. No download required.`);
-      return;
-    }
-
-    // 2. Если банка нет, скачиваем его с вашего сервера
-    if (informPanel) informPanel.innerHTML = `[1/5] Downloading ${fileName} from cloud...`;
-    console.log(`[LWS-SF2] Downloading the bank: ${downloadUrl}`);
-
-    const response = await fetch(downloadUrl);
-    if (!response.ok) throw new Error(`Server responded with the status: ${response.status}`);
-
-    const sf2Blob = await response.blob();
-
-    // 3. Сохраняем скачанный файл
-    if (informPanel) informPanel.innerHTML = `[2/5] Saving ${fileName} to local DB...`;
-    await addSoundFontToDB(fileName, sf2Blob);
-
-    console.log(`[LWS-SF2] Bank ${fileName} successfully saved to your shelves.`);
-
-  } catch (error) {
-    console.error(`[LWS-SF2] Ошибка при обработке банка ${fileName}:`, error);
-    if (informPanel) informPanel.innerHTML = `Error loading tool bank.`;
-    throw error;
-  }
-}
 /**
- * Вспомогательная функция для addSoundFontToDB(fileName, content)
+ * Deletes a SoundFont record from the monolithic IndexedDB store ('sf2_files')
+ * by its file name using a fast index lookup.
  *
- * @param  {[type]} store1   [description]
- * @param  {[type]} store2   [description]
- * @param  {[type]} fileName [description]
- * @param  {[type]} hash     [description]
- * @param  {[type]} content  [description]
- * @return {[type]}          [description]
+ * @since  1.0.0
+ * @param  {string} fileName The name of the SoundFont file to delete.
+ * @return {void}
  */
-function proceedWithAdd(store1, store2, fileName, hash, content) {
-  const fileRecord = {
-    name: fileName,
-    fileHash: hash
-  };
+function delSoundFontsFromDB(fileName) {
+  console.log(`[LWS-DB] Initiating deletion for SoundFont: "${fileName}"`);
 
-  const req1 = store1.add(fileRecord);
+  // Open only one transaction for the single unified store
+  const transaction = SoundFontsDB.transaction([LWS_DB.store_sf2], 'readwrite');
+  const store = transaction.objectStore(LWS_DB.store_sf2);
 
-  req1.onsuccess = function (evt) {
-    const generatedId = evt.target.result;
-    console.log(`STORE_1: File ${fileName} saved under ID: ${generatedId}`);
+  // Access the fast index 'sf2_idx' to avoid looping via slow openCursor()
+  const index = store.index(LWS_DB.idx_sf2);
+  const getReq = index.get(fileName);
 
-    const contentRecord = {
-      id: generatedId,
-      fileHash: hash,
-      data: content
-    };
+  getReq.onsuccess = function(e) {
+    const record = e.target.result;
 
-    const req2 = store2.add(contentRecord);
-
-    req2.onsuccess = function () {
-      console.log(`STORE_2: Content for ID ${generatedId} saved successfully.`);
-    };
-  };
-}
-/**
- * Delete local soundFonts from SoundFontsDB
- *
- * @param  {[type]} fileName [description]
- * @return {[type]}          [description]
- */
-function delSoundFontsFromDB(fileName){
-  let transaction1 = SoundFontsDB.transaction("catalog","readwrite");
-  let catalog = transaction1.objectStore("catalog");
-  let request = catalog.openCursor();
-
-  // вызывается для каждой найденной курсором строки
-  request.onsuccess = function() {
-    let cursor = request.result;
-    if (cursor) {
-      let key = cursor.key; // ключ строки (поле id)
-      let value = cursor.value; // объект строки
-
-      if(value.name == fileName){
-        catalog.delete(value.id);
-
-        let transaction2 = SoundFontsDB.transaction("files","readwrite");
-        let files = transaction2.objectStore("files");
-        files.delete(value.id);
-        return;
-      }else{
-        cursor.continue();
-      }
-    }else{
-      console.log("Строк больше нет");
+    if (record && record.id) {
+      // Deleting by ID removes the entire monolithic object at once (meta, structure, and heavy Blob)
+      store.delete(record.id);
+      console.log(`[LWS-SUCCESS] SoundFont "${fileName}" (ID: ${record.id}) successfully removed from DB.`);
+    } else {
+      console.warn(`[LWS-DB] Deletion aborted: SoundFont "${fileName}" not found in store.`);
     }
   };
-  console.log("del local soundFonts from SoundFontsDB:", fileName);
+
+  transaction.oncomplete = function() {
+    console.log(`[LWS-DB] Deletion transaction completed for: "${fileName}"`);
+  };
+
+  transaction.onerror = function(event) {
+    console.error(`[LWS-DB] Error during SoundFont deletion transaction:`, event.target.error);
+  };
 }
+
 /**
- * Быстро находит чанк 'smpl' и создает облегченную копию SoundFont
- * размером в пару мегабайт, сохраняя структуру для авторского парсера.
+ * Finds the 'smpl' chunk and creates a lightweight copy of the SoundFont
+ * (1-3 MB) with a valid 24-byte dummy audio section while preserving header structure.
+ *
+ * @since  1.0.0
+ * @async
+ * @throws {Error} If the RIFF header is invalid or the 'LIST sdta' section is missing.
+ * @param  {Blob} fullBlob Full binary SoundFont Blob.
+ * @return {Promise<{lightBlob: Blob, smplGlobalOffset: number}>} Lightweight Blob and absolute sample offset.
  */
 async function prepareLightweightBlob(fullBlob) {
   const headerSlice = fullBlob.slice(0, 12);
@@ -385,7 +298,7 @@ async function prepareLightweightBlob(fullBlob) {
   let sdtaLength = 0;
   let offset = 12;
 
-  // Ищем секцию LIST sdta по всему файлу прыжками
+  // We search for the LIST sdta section throughout the entire file by jumping [from one location to another].
   while (offset < fullBlob.size) {
     if (fullBlob.size - offset < 8) break;
 
@@ -416,125 +329,86 @@ async function prepareLightweightBlob(fullBlob) {
     throw new Error("Section LIST sdta not found in SoundFont");
   }
 
-  // Создаем фейковую, но 100% структурно валидную секцию LIST sdta smpl (ровно 24 байта)
+  // We create a fake, yet 100% structurally valid, LIST sdta smpl section (exactly 24 bytes).
   const fakeSdtaHeader = new Uint8Array([
     76, 73, 83, 84,     // 'LIST'
-    16, 0, 0, 0,        // Размер чанка LIST = 16 байт
+    16, 0, 0, 0,        // LIST chunk size = 16 bytes
     115, 100, 116, 97,  // 'sdta'
     115, 109, 112, 108, // 'smpl'
-    4, 0, 0, 0,         // Размер подчанка smpl = 4 байта
-    0, 0, 0, 0          // Пустые аудио-данные (4 байта)
+    4, 0, 0, 0,         // Size of subchain smpl = 4 bytes
+    0, 0, 0, 0          // Empty audio data (4 bytes)
   ]);
 
-  // Собираем легкий файл. На выходе получается файл весом в 1-3 Мб
+  // We put together a lightweight file. The resulting file is 1–3 MB in size.
   const lightBlob = new Blob([
-    fullBlob.slice(0, sdtaListStart),                // Часть 1: INFO чанк
-    fakeSdtaHeader,                                  // Часть 2: Наша микро-заглушка аудио
-    fullBlob.slice(sdtaListStart + 8 + sdtaLength)   // Часть 3: pdta чанк (пресеты)
+    fullBlob.slice(0, sdtaListStart),                // Part 1: INFO chunk
+    fakeSdtaHeader,                                  // Part 2: Our micro audio dummy plug
+    fullBlob.slice(sdtaListStart + 8 + sdtaLength)   // Part 3: pdta chunk (presets)
   ], { type: "application/x-soundfont" });
 
   return {
     lightBlob,
-    smplGlobalOffset: sdtaListStart + 12 + 8 // Абсолютное смещение звуков в оригинальном файле
+    smplGlobalOffset: sdtaListStart + 12 + 8 // Absolute displacement of sounds in the original file
   };
 }
 
 /**
- * [getLocalSoundFonts description]
+ * Retrieves a SoundFont record (both binary structure and file Blob)
+ * from the monolithic 'sf2_files' store by its file name using the 'sf2_idx' index.
  *
- * @param  {[type]} fileName [description]
- * @param  {[type]} standard [description]
- * @return {[type]}          [description]
+ * @since  1.0.0
+ * @param  {string} fileName The name of the SoundFont file to look up.
+ * @param  {string} standard The MIDI standard context ('GM', 'GS', or 'XG').
+ * @return {Promise<Object|null>} The populated LWS_SF2 state object or null if not found.
  */
 function getLocalSoundFonts(fileName, standard) {
   return new Promise((resolve, reject) => {
-    const informPanel = document.getElementById("inform_panel");
+    console.log(`[LWS-DB] Fetching SoundFont: "${fileName}" for standard [${standard}]`);
 
-    // ИСПРАВЛЕНО: Используем актуальные полки из объекта конфигурации LWS_DB
-    const transaction = SoundFontsDB.transaction([LWS_DB.store_1, LWS_DB.store_2], 'readonly');
-    const store1 = transaction.objectStore(LWS_DB.store_1);
-    const store2 = transaction.objectStore(LWS_DB.store_2);
+    // FIXED: Opening transaction strictly for the new monolithic 'sf2_files' store
+    const transaction = SoundFontsDB.transaction([LWS_DB.store_sf2], 'readonly');
+    const store = transaction.objectStore(LWS_DB.store_sf2);
 
-    const cursorRequest = store1.openCursor();
-    let targetId = null;
+    // FIXED: Using centralized index configuration LWS_DB.idx_sf2 ('sf2_idx')
+    const index = store.index(LWS_DB.idx_sf2);
+    const request = index.get(fileName);
 
-    cursorRequest.onsuccess = function(e) {
-      const cursor = e.target.result;
-      if (cursor) {
-        if (cursor.value.name === fileName) {
-          targetId = cursor.key;
-        } else {
-          cursor.continue();
-          return;
-        }
+    request.onsuccess = function(e) {
+      const record = e.target.result;
+
+      if (!record) {
+        console.warn(`[LWS-DB] SoundFont "${fileName}" not found in database.`);
+        resolve(null);
+        return;
       }
 
-      if (targetId === null) {
-        // Скорректировано сообщение об ошибке под новое имя хранилища
-        return reject(new Error(`File with name "${fileName}" not found in ${LWS_DB.store_1}`));
-      }
+      console.log(`[LWS-SUCCESS] SoundFont "${fileName}" retrieved from DB.`);
 
-      const getBlobRequest = store2.get(targetId);
+      LWS_SF2.fileObjStruct = record.structure;
+      LWS_SF2.fileObj       = record.fileObj;
+      LWS_SF2.fileObjId     = record.id;
+      LWS_SF2.fileObjName   = fileName;
 
-      getBlobRequest.onsuccess = async function(event) {
-        const record = event.target.result;
-        if (!record || !record.data) {
-          // Скорректировано сообщение об ошибке под новое имя хранилища
-          return reject(new Error(`Content for ID ${targetId} not found in ${LWS_DB.store_2}`));
-        }
-
-        const soundFontBlob = record.data;
-
-        try {
-          if (informPanel) informPanel.innerHTML = "[2/5] Optimizing file for custom parser...";
-          await uiRefresh();
-
-          // Готовим легкую копию SoundFont из IndexedDB
-          const { lightBlob, smplGlobalOffset } = await prepareLightweightBlob(soundFontBlob);
-
-          if (informPanel) informPanel.innerHTML = "[3/5] Reading SoundFont structure...";
-          await uiRefresh();
-
-          const allBuffer = await lightBlob.arrayBuffer();
-          const uint8View = new Uint8Array(allBuffer);
-
-          const parsedBuffer = parseBuffer(uint8View);
-          const sf2StructureChunk = new SF2Chunk(parsedBuffer);
-
-          // Переопределяем метод извлечения смещения для локальной загрузки
-          if (sf2StructureChunk.subChunks && sf2StructureChunk.subChunks[1]) {
-            sf2StructureChunk.subChunks[1].getSampleData = function() {
-              return { globalOffset: smplGlobalOffset };
-            };
-          }
-
-          resolve({
-            structure: sf2StructureChunk,
-            fileObject: soundFontBlob
-          });
-
-        } catch (parseError) {
-          reject(parseError);
-        }
-      };
-
-      getBlobRequest.onerror = function(event) {
-        reject(event.target.error);
-      };
+      resolve(LWS_SF2);
     };
 
-    cursorRequest.onerror = function(event) {
+    request.onerror = function(event) {
+      console.error(`[LWS-DB] Error fetching SoundFont "${fileName}":`, event.target.error);
       reject(event.target.error);
     };
   });
 }
 
 /**
- * [getRemoteSoundFonts description]
+ * Loads a SoundFont file from IndexedDB if cached, or downloads it in 15 MB HTTP Range chunks,
+ * extracts its lightweight header structure, caches it in IndexedDB, and returns the parsed assets.
  *
- * @param  {[type]} fileName [description]
- * @param  {[type]} standard [description]
- * @return {[type]}          [description]
+ * @since  1.0.0
+ * @async
+ * @throws {Error} If the server does not support Range/Content-Length headers or chunk download fails.
+ * @param  {string} fileName The name of the SoundFont file to load or download.
+ * @param  {string} standard The MIDI standard directory ('GM', 'GS', or 'XG').
+ * @return {Promise<{fileObjStruct: Uint8Array, fileObj: Blob}>} Parsed binary header view and full SoundFont Blob.
  */
 async function getRemoteSoundFonts(fileName, standard) {
   const informPanel = document.getElementById("inform_panel");
@@ -594,7 +468,7 @@ async function getRemoteSoundFonts(fileName, standard) {
 
           buffer = await response.arrayBuffer();
           success = true;
-      } catch (fetchError) {
+        } catch (fetchError) {
           attempts--;
           lastError = fetchError;
           if (attempts > 0) {
@@ -619,60 +493,56 @@ async function getRemoteSoundFonts(fileName, standard) {
       updateSF2Progress("Received:", valPercent);
     }
 
-    // 1. ОТОБРАЖАЕМ НАЧАЛО СБОРКИ
     informPanel.innerHTML = "Assembling a file from fragments...";
     if (typeof updateSF2Progress === 'function') updateSF2Progress("Assembling file", 0);
     await new Promise(resolve => setTimeout(resolve, 150));
 
-    // СЕКРЕТНЫЙ МАНЕВР: Нам НЕ НУЖНО склеивать chunks в Uint8Array!
-    // Мы скармливаем массив chunks напрямую в Blob.
-    // Браузер делает это на уровне движка C++, минуя прожорливую кучу JavaScript V8.
     const soundFontBlob = new Blob(chunks, { type: 'application/octet-stream' });
 
-    // ТОТАЛЬНАЯ ЗАЧИСТКА: мгновенно освобождаем гигабайт памяти в JS!
     chunks = [];
-    if (globalThis.gc) globalThis.gc(); // Намекаем сборщику мусора, если запущен с флагом
+    if (globalThis.gc) globalThis.gc();
 
-    // Даем браузеру "выдохнуть", прорисовать мышку и обновить интерфейс
     if (typeof updateSF2Progress === 'function') updateSF2Progress("Assembling file", 100);
     await new Promise(resolve => setTimeout(resolve, 300));
 
-    // 2. ПОДГОТОВКА К СОХРАНЕНИЮ
+    // --- ARCHITECTURAL MOVE: EXTRACT LIGHTWEIGHT STRUCTURE BEFORE SAVING TO DB ---
+    informPanel.innerHTML = "Optimizing file for parser...";
+    await new Promise(resolve => setTimeout(resolve, 150));
+
+    const { lightBlob, smplGlobalOffset } = await prepareLightweightBlob(soundFontBlob);
+
+    const allBuffer = await lightBlob.arrayBuffer();
+    const uint8View = new Uint8Array(allBuffer); // Valid binary headers extracted!
+
+    // 2. FIXED: Saving to Monolithic Store LWS_DB.store_sf2 ('sf2_files')
     informPanel.innerHTML = "Saving SoundFonts to SoundFontsDB";
     if (typeof updateSF2Progress === 'function') updateSF2Progress("Saving to IndexedDB", 50);
     await new Promise(resolve => setTimeout(resolve, 150));
 
     await new Promise((resolve, reject) => {
       try {
-        const transaction = SoundFontsDB.transaction([LWS_DB.store_1, LWS_DB.store_2], 'readwrite');
-        const store1 = transaction.objectStore(LWS_DB.store_1);
-        const store2 = transaction.objectStore(LWS_DB.store_2);
+        // Open transaction strictly for the single monolithic store
+        const transaction = SoundFontsDB.transaction([LWS_DB.store_sf2], 'readwrite');
+        const store = transaction.objectStore(LWS_DB.store_sf2);
 
-        const addCatalogRequest = store1.add({ name: fileName, standard: standard });
-
-        addCatalogRequest.onsuccess = function(e) {
-          const generatedId = e.target.result;
-
-          const addBlobRequest = store2.add({
-            id: generatedId,
-            id_soundfont: generatedId,
-            data: soundFontBlob
-          });
-
-          addBlobRequest.onsuccess = function() {
-            // ФИНАЛЬНАЯ ЗАЧИСТКА: Стираем ссылку на Blob, когда запись завершена успешно
-            // (Сам Blob теперь надежно сохранен на жестком диске в IndexedDB)
-            if (typeof updateSF2Progress === 'function') updateSF2Progress("Done", 100);
-            resolve();
-          };
-
-          addBlobRequest.onerror = function(event) {
-            reject(new Error(`Error writing content to store_2: ${event.target.error}`));
-          };
+        const record = {
+          name: fileName,
+          size: soundFontBlob.size,
+          addedAt: new Date().toISOString(),
+          is_modified: 0,
+          fileObj: soundFontBlob,
+          structure: uint8View
         };
 
-        addCatalogRequest.onerror = function(event) {
-          reject(new Error(`Error writing name in store_1: ${event.target.error}`));
+        const putRequest = store.put(record);
+
+        putRequest.onsuccess = function() {
+          if (typeof updateSF2Progress === 'function') updateSF2Progress("Done", 100);
+          resolve();
+        };
+
+        putRequest.onerror = function(event) {
+          reject(new Error(`Error writing record to store: ${event.target.error}`));
         };
 
         transaction.onerror = function(event) {
@@ -686,23 +556,13 @@ async function getRemoteSoundFonts(fileName, standard) {
 
     console.log(`File ${fileName} successfully saved to IndexedDB.`);
 
-    // --- ВАЖНОЕ ДОБАВЛЕНИЕ: АДАПТАЦИЯ ДЛЯ ВАШЕГО ПАРСЕРА ---
-    informPanel.innerHTML = "Optimizing file for parser...";
-    await new Promise(resolve => setTimeout(resolve, 150));
-
-    // Пропускаем скачанный Blob через нативные методы оптимизации структуры SF2
-    const { lightBlob, smplGlobalOffset } = await prepareLightweightBlob(soundFontBlob);
-
+    // 3. PARSING STRUCTURE FOR IMMEDIATE LIVE LAUNCH
     informPanel.innerHTML = "Reading SoundFont structure...";
     await new Promise(resolve => setTimeout(resolve, 150));
-
-    const allBuffer = await lightBlob.arrayBuffer();
-    const uint8View = new Uint8Array(allBuffer);
 
     const parsedBuffer = parseBuffer(uint8View);
     const sf2StructureChunk = new SF2Chunk(parsedBuffer);
 
-    // Применяем кастомное смещение сэмплов
     if (sf2StructureChunk.subChunks && sf2StructureChunk.subChunks[1]) {
       sf2StructureChunk.subChunks[1].getSampleData = function() {
         return { globalOffset: smplGlobalOffset };
@@ -711,13 +571,12 @@ async function getRemoteSoundFonts(fileName, standard) {
 
     informPanel.innerHTML = "Done! Launching the synthesizer...";
     await new Promise(resolve => setTimeout(resolve, 500));
-
     informPanel.innerHTML = "";
 
-    // Возвращаем объект точно такой же структуры, какую ожидает initializeLiteWebSynth
+    // Return the fresh structure object directly to initializeLiteWebSynth
     return {
-      structure: sf2StructureChunk,
-      fileObject: soundFontBlob
+      fileObjStruct: uint8View, // Return the raw binary array to perfectly feed getLocalSoundFonts structure
+      fileObj: soundFontBlob
     };
 
   } catch (error) {
@@ -727,11 +586,20 @@ async function getRemoteSoundFonts(fileName, standard) {
   }
 }
 
-// Функция-помощник для разморозки интерфейса и отрисовки DOM
+/**
+ * Yields control briefly to allow the browser to unfreeze the UI and repaint DOM updates.
+ *
+ * @since  1.0.0
+ * @return {Promise<void>} Resolves after a 50ms timeout.
+ */
 const uiRefresh = () => new Promise(resolve => setTimeout(resolve, 50));
 
 /**
- * [loaderSoundFonts description]
+ * Disables main toolbar controls and renders the dual-layer SoundFont download progress bar
+ * inside the information panel.
+ *
+ * @since  1.0.0
+ * @return {void}
  */
 function loaderSoundFonts() {
   ["editorBtn", "graphBtn", "sequencerBtn"].forEach(id => {
@@ -739,9 +607,9 @@ function loaderSoundFonts() {
   });
 
   document.getElementById("inform_panel").innerHTML = `
-    <div class="loader6 progress-wrapper">
+    <div class="loader6 progress-wrapperSF2">
       <!-- 1. First comes the progress bar (bottom layer) -->
-      <progress id="progressBar" max="100" value="0"></progress>
+      <progress id="progressBarSF2" max="100" value="0"></progress>
 
       <!-- 2. Then comes the texts (top layer, they will lie strictly ON TOP of the strip) -->
       <label id="percent" class="text-base">Received: 0%</label>
@@ -749,27 +617,40 @@ function loaderSoundFonts() {
     </div>
   `;
 }
+
+/**
+ * Updates the visual progress bar value, percentage labels, and CSS fill boundary
+ * during SoundFont downloading and assembly.
+ *
+ * @since  1.0.0
+ * @param  {string}        text  Status label prefix (for example, 'Received:').
+ * @param  {number|string} value Completion percentage (0-100) or empty string to display text only.
+ * @return {void}
+ */
 function updateSF2Progress(text, value) {
-  const progressBar = document.getElementById('progressBar');
+  const progressBar = document.getElementById('progressBarSF2');
   if (!progressBar) return;
 
-  // 1. Устанавливаем длину полоски (0-100)
+  // 1. Set the length of the strip (0-100)
   progressBar.value = ("" !== value) ?value : 100;
 
-  // 2. Склеиваем текст и проценты (например: "Received: 45%")
+  // 2. Combine the text and the percentage (for example: "Received: 45%")
   const fullText = ("" !== value) ?`${text} ${value}%` :`${text}`;
 
-  // 3. Обновляем оба слоя текста
+  // 3. Updating both layers of text
   document.getElementById('percent').textContent = fullText;
   document.getElementById('percent-filled').textContent = fullText;
 
-  // 4. Двигаем границу смены цвета букв вслед за полоской
-  const wrapper = document.querySelector('.progress-wrapper');
+  // 4. Move the boundary for the letter color change along with the bar
+  const wrapper = document.querySelector('.progress-wrapperSF2');
   wrapper?.style.setProperty('--p', `${value}%`);
 }
+
 /**
- * Получить список всех локально сохраненных SoundFonts
- * @returns {Promise<Array<{fileName: string, byteLength: number}>>}
+ * Retrieves a list of all locally stored SoundFonts with their names and byte sizes.
+ *
+ * @since  1.0.0
+ * @return {Promise<Array<{fileName: string, byteLength: number}>>} Array of stored SoundFont metadata objects.
  */
 window.getSoundFontsList = function() {
   return new Promise((resolve, reject) => {

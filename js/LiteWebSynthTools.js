@@ -1,30 +1,78 @@
 /**
- * Description: WebAudio Synthesizer Tools.
+ * MIDI Continuous Controller (CC) & Note Velocity Curve Editor for LiteWebSynth.
  *
- * @package     LiteWebSynth
- * @category    module js
- * @author      Oleg Klenitsky <https://adminkov.bcr.by/midi/>
- * @copyright   2024 Oleg Klenitsky
- * @license     GPL-2.0-or-later
+ * Provides interactive canvas drawing, clearing, and Y-axis scale rendering for
+ * Velocity, Volume (CC #7), Pitch Bend, Panpos (CC #10), Expression (CC #11),
+ * Modulation (CC #1), Soft Pedal (CC #67), Sostenuto (CC #66), Sustain (CC #64),
+ * and Balance (CC #8) automation lanes.
+ *
+ * @package    LiteWebSynth
+ * @subpackage SequencerTools
+ * @author     Oleg Klenitsky <https://adminkov.bcr.by/midi/>
+ * @copyright  2024 Oleg Klenitsky
+ * @license    GPL-2.0-or-later
+ * @since      1.0.0
  */
 
 "use strict";
 
-var levelDefaultVolume   = 96;
-var levelDefaultPithBend = 0;
-var levelDefaultPanPos   = 0;
+/**
+ * Default baseline values for MIDI continuous controllers.
+ *
+ * @since 1.0.0
+ * @type {number}
+ */
+var levelDefaultVolume     = 96;
+var levelDefaultPithBend   = 0;
+var levelDefaultPanPos     = 0;
 var levelDefaultExpression = 127;
 var levelDefaultModulation = 0;
-var levelDefaultBalance  = 0;
+var levelDefaultBalance    = 0;
 
+/**
+ * 2D rendering context for the left vertical Y-axis scale canvas (`#cnvScaleTools`).
+ *
+ * @since 1.0.0
+ * @type {CanvasRenderingContext2D}
+ */
 var ctxScaleTools;
+
+/**
+ * 2D rendering context for the interactive CC automation curve canvas (`#cnvTools`).
+ *
+ * @since 1.0.0
+ * @type {CanvasRenderingContext2D}
+ */
 var ctxTools;
+
+/**
+ * Active automation tool button identifier (`tool1` through `tool10`).
+ *
+ * @since 1.0.0
+ * @type {string}
+ */
 var btnTool;
 
-var arrScaleY_63 =[];
-var arrScaleY_127 =[];
-var arrScaleY_8191 =[];
+/**
+ * Lookup arrays mapping canvas Y-pixel coordinates (12–140px) to 7-bit (0–127),
+ * signed 7-bit (-64..63), and 14-bit Pitch Bend (-16384..0) controller values.
+ *
+ * @since 1.0.0
+ * @type {Array<number>}
+ */
+var arrScaleY_63   = [];
+var arrScaleY_127  = [];
+var arrScaleY_8191 = [];
 
+/**
+ * Records pointer coordinates into `arrDraft` while dragging with the left mouse
+ * button on `#cnvTools`, snapping to the `PPQN / 4` grid and redrawing the curve.
+ *
+ * @since 1.0.0
+ *
+ * @param {MouseEvent} e Canvas mousemove event object.
+ * @return {void}
+ */
 function updateArrDraft(e){
 	let maxTick = synth.getSongDurationTicks();
 	let ppqn = synth.getPPQN();
@@ -67,6 +115,14 @@ function updateArrDraft(e){
 	  });
 	}
 }
+
+/**
+ * Renders the stepped automation polyline and vertex dots from `arrDraft` onto
+ * `#cnvTools`, including a red center reference line for bipolar/switch controllers.
+ *
+ * @since 1.0.0
+ * @return {void}
+ */
 function drawArrDraft(){
 	let step = 0;
 	let posX = 0;
@@ -106,14 +162,16 @@ function drawArrDraft(){
 		ctxTools.stroke();
 	}
 }
+
 /**
- * For reference:
- * let valMSB = arrScaleY_8191[posY] >> 7 & 0x7F;
- * let valLSB = arrScaleY_8191[posY] & 0x7F;
- * arrDraft.push({posX:posX*12, param1:valLSB, param2:valMSB});
+ * Converts `arrDraft` pixel coordinates into tick-based MIDI event objects (`posX: idx * 12`)
+ * and commits them to the active track's controller array upon mouse release.
+ *
+ * @since 1.0.0
+ * @return {void}
  */
 function updateArrTool(){
-	//Преобразование arrDraft
+	// Transformation of arrDraft
 	let arr = [];
 	arrDraft.forEach(function(item, idx){
 		if("tool3" == btnTool){ //PitchBend
@@ -160,10 +218,15 @@ function updateArrTool(){
 	}
 	changedData = true;
 }
+
 /**
- * clearArrTool  which right mouse button
+ * Clears all automation data for the currently active CC or Velocity tool on the
+ * selected track when right-clicking `#cnvTools`.
  *
- * @param  {[type]} e [description]
+ * @since 1.0.0
+ *
+ * @param {MouseEvent} e Canvas contextmenu mouse event object.
+ * @return {void}
  */
 function clearArrTool(e){
 	changedData = true;
@@ -213,9 +276,15 @@ function clearArrTool(e){
 			break;
 	}
 }
+
 /**
- * [drawTools description]
- * @param  {[type]} id [description]
+ * Initializes the Y-axis tick marks and scale labels on `#cnvScaleTools`, draws
+ * beat gridlines on `#cnvTools`, and renders the existing curve for the selected tool.
+ *
+ * @since 1.0.0
+ *
+ * @param {string} id Tool button ID (`tool1` through `tool10`).
+ * @return {void}
  */
 function drawTools(id){
 	let maxTick = synth.getSongDurationTicks();
@@ -441,6 +510,16 @@ function drawTools(id){
 	  	break;
 	}
 }
+
+/**
+ * Populates the temporary `arrDraft` drawing buffer from a track's existing
+ * tick-based controller array so it can be edited continuously.
+ *
+ * @since 1.0.0
+ *
+ * @param {Array<Object>} arr Array of `{posX, value}` or `{posX, param1, param2}` event objects.
+ * @return {void}
+ */
 function prepareArrDraft(arr){
 	let posX;
 
@@ -453,6 +532,17 @@ function prepareArrDraft(arr){
 		}
 	});
 }
+
+/**
+ * Draws vertical beat subdivision gridlines across `#cnvTools` for a measure range.
+ *
+ * @since 1.0.0
+ *
+ * @param {number} offset        Starting tick offset of the time signature section.
+ * @param {number} lengthMeasure Total length of the section in MIDI ticks.
+ * @param {number} lengthBeat    Duration of a single beat in MIDI ticks.
+ * @return {void}
+ */
 function drawToolsBeats(offset, lengthMeasure, lengthBeat){
 	ctxTools.strokeStyle = "#AAAAAA";
   for(let i=0; i<lengthMeasure; i+= lengthBeat) {
@@ -462,14 +552,25 @@ function drawToolsBeats(offset, lengthMeasure, lengthBeat){
     ctxTools.stroke();
   }
 }
+
+/**
+ * Displays a centered red "no selected track" warning message on `#cnvTools`.
+ *
+ * @since 1.0.0
+ * @return {void}
+ */
 function drawWarningMsg(){
 	ctxTools.font = "bold 24px serif";
   ctxTools.fillStyle = "red";
   ctxTools.textAlign = "center";
   ctxTools.fillText("no selected track", 350, 60);
 }
+
 /**
- * [drawBalance description]
+ * Plots the MIDI CC #8 (Stereo Balance) stepped automation curve for the active track.
+ *
+ * @since 1.0.0
+ * @return {void}
  */
 function drawBalance(){
 	let maxTick = synth.getSongDurationTicks();
@@ -499,8 +600,12 @@ function drawBalance(){
 
 	ctxTools.stroke();
 }
+
 /**
- * [drawSustain description]
+ * Plots the MIDI CC #64 (Damper / Sustain Pedal) stepped curve for the active track.
+ *
+ * @since 1.0.0
+ * @return {void}
  */
 function drawSustain(){
 	let maxTick = synth.getSongDurationTicks();
@@ -530,9 +635,12 @@ function drawSustain(){
 
 	ctxTools.stroke();
 }
+
 /**
- * [drawSostenuto description]
- * @return {[type]} [description]
+ * Plots the MIDI CC #66 (Sostenuto Pedal) stepped curve for the active track.
+ *
+ * @since 1.0.0
+ * @return {void}
  */
 function drawSostenuto(){
 	let maxTick = synth.getSongDurationTicks();
@@ -562,9 +670,12 @@ function drawSostenuto(){
 
 	ctxTools.stroke();
 }
+
 /**
- * [drawSoftPedal description]
- * @return {[type]} [description]
+ * Plots the MIDI CC #67 (Soft Pedal / Una Corda) stepped curve for the active track.
+ *
+ * @since 1.0.0
+ * @return {void}
  */
 function drawSoftPedal(){
 	let maxTick = synth.getSongDurationTicks();
@@ -594,8 +705,12 @@ function drawSoftPedal(){
 
 	ctxTools.stroke();
 }
+
 /**
- * [drawModulation description]
+ * Plots the MIDI CC #1 (Modulation Wheel / Vibrato) stepped curve for the active track.
+ *
+ * @since 1.0.0
+ * @return {void}
  */
 function drawModulation(){
 	let maxTick = synth.getSongDurationTicks();
@@ -625,8 +740,12 @@ function drawModulation(){
 
 	ctxTools.stroke();
 }
+
 /**
- * [drawExpression description]
+ * Plots the MIDI CC #11 (Expression) stepped curve for the active track.
+ *
+ * @since 1.0.0
+ * @return {void}
  */
 function drawExpression(){
 	let maxTick = synth.getSongDurationTicks();
@@ -656,8 +775,12 @@ function drawExpression(){
 
 	ctxTools.stroke();
 }
+
 /**
- * [drawPanpos description]
+ * Plots the MIDI CC #10 (Stereo Pan Position) stepped curve for the active track.
+ *
+ * @since 1.0.0
+ * @return {void}
  */
 function drawPanpos(){
 	let maxTick = synth.getSongDurationTicks();
@@ -689,8 +812,10 @@ function drawPanpos(){
 }
 
 /**
- * [drawPitchBend description]
- * unit - tick.
+ * Plots the MIDI Pitch Bend MSB (`param2`) stepped automation curve for the active track.
+ *
+ * @since 1.0.0
+ * @return {void}
  */
 function drawPitchBend(){
 	let maxTick = synth.getSongDurationTicks();
@@ -720,9 +845,12 @@ function drawPitchBend(){
 
 	ctxTools.stroke();
 }
+
 /**
- * [drawVolume description]
- * unit - tick.
+ * Plots the MIDI CC #7 (Channel Volume) stepped automation curve for the active track.
+ *
+ * @since 1.0.0
+ * @return {void}
  */
 function drawVolume(){
 	let maxTick = synth.getSongDurationTicks();
@@ -731,7 +859,7 @@ function drawVolume(){
 	let posY = 0;
 	let prevY = 0;
 
-	if(undefined == arrVolume[selTrackNum])return;
+	if(undefined == arrVolume[selTrackNum]) return;
 
 	arrVolume[selTrackNum].forEach(function(item, idx){
 		posX = item.posX/12;
@@ -752,9 +880,12 @@ function drawVolume(){
 
 	ctxTools.stroke();
 }
+
 /**
- * [drawVelocity description]
- * unit - px.
+ * Plots the per-note `velocity` attributes of all SVG note elements on the active track.
+ *
+ * @since 1.0.0
+ * @return {void}
  */
 function drawVelocity(){
 	let allNotes = document.querySelector("#svg_body_part2");
@@ -780,6 +911,14 @@ function drawVelocity(){
 	});
 	ctxTools.stroke();
 }
+
+/**
+ * Applies the drawn `arrVelocity` envelope values to the `velocity` attribute of each
+ * SVG note element on the currently selected track.
+ *
+ * @since 1.0.0
+ * @return {void}
+ */
 function updateVelocity(){
 	let allNotes = document.querySelector("#svg_body_part2");
 	let selNotes = allNotes.querySelectorAll(`[trk='${selTrackNum}']`);
@@ -805,9 +944,15 @@ function updateVelocity(){
     }
 	});
 }
+
 /**
- * [btnsSwitch description]
- * @param  {[type]} id [description]
+ * Updates `btnTool` and toggles the inset pressed box-shadow styling across all
+ * tool buttons in `#btns_tools`.
+ *
+ * @since 1.0.0
+ *
+ * @param {string} id Activated tool button ID (`tool1` through `tool10`).
+ * @return {void}
  */
 function btnsSwitch(id){
 	let btns = document.getElementById("btns_tools").childNodes;

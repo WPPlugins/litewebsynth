@@ -1,134 +1,207 @@
 /**
- * Description: This library is able to play soundfonts (sf2 files) with the Web Audio API..
+ * Description: This library is able to play soundfonts (sf2 files) with the Web Audio API.
  *
  * @package     LiteWebSynth
  * @category    module js
- * @author      felixroos <https://github.com>
- * @modification Improved by LiteWebSynth Team (Fixed loop offsets & Web Audio API sizing)
+ * @author      felixroos <https://github.com/felixroos/sfumato>
+ * @author      Oleg Klenitsky <https://adminkov.bcr.by/midi/>
  * @license     GPL-2.0-or-later
  */
 
+/**
+ * Reference to the currently active AudioBufferSourceNode.
+ *
+ * @since 1.0.0
+ * @type {AudioBufferSourceNode|undefined}
+ */
 var bufNode;
+
+/**
+ * Reference to the currently active GainNode controlling note volume.
+ *
+ * @since 1.0.0
+ * @type {GainNode|undefined}
+ */
 var volNode;
+
+/**
+ * Reference to the currently active StereoPannerNode controlling note panning.
+ *
+ * @since 1.0.0
+ * @type {StereoPannerNode|undefined}
+ */
 var panNode;
 
+/**
+ * Configures pitch, looping, panning, and volume envelope on an audio source node and starts playback.
+ *
+ * @since 1.0.0
+ *
+ * @param {AudioContext}            ctx     The Web Audio API AudioContext instance.
+ * @param {AudioBufferSourceNode}   source  The buffer source node to configure and play.
+ * @param {AudioNode}               out     The destination audio node.
+ * @param {Object}                  options Synthesis and SoundFont generator parameters.
+ * @return {Function} Callback function `(end)` to release and stop the playing note.
+ */
 function applyOptions(ctx, source, out, options) {
-  let { time = ctx.currentTime } = options
-  const {
-    midi,
-    start,
-    vel = 0.3,
-    vol = 0.3,
-    exp = 0,
-    pan = 0,
-    startLoop,
-    endLoop,
-    sampleRate,
-    originalPitch,
-    pitchCorrection,
-    type,
-    sampleModes = 0,
-    overridingRootKey,
-    fineTune = 0,
-    startloopAddrsOffset = 0,
-    startloopAddrsCoarseOffset = 0,
-    endloopAddrsOffset = 0,
-    endloopAddrsCoarseOffset = 0,
-    delayVolEnv = -12000,
-    attackVolEnv = -12000,
-    holdVolEnv = -12000,
-    decayVolEnv = -12000,
-    sustainVolEnv = 0,
-    releaseVolEnv = -12000,
-    ...rest
-  } = options
+  var time = options.time !== undefined ? options.time : ctx.currentTime;
+  var optVol = options.vol !== undefined ? options.vol : 0.787;
+  var optExp = options.exp !== undefined ? options.exp : 1.0;
 
-  const rootKey =
-    overridingRootKey !== undefined && overridingRootKey !== -1
-      ? overridingRootKey
-      : originalPitch
+  // 1. Read the sample's base volume (Initial Attenuation) from the bank.
+  var initialAttenuation = options.initialAttenuation !== undefined ? options.initialAttenuation : 0;
+  // Convert the bank's decibel values into a linear coefficient (according to the SF2 specification)
+  var attenuationGain = Math.pow(10, -initialAttenuation / 2000);
 
-  const baseDetune = 100 * rootKey + pitchCorrection - fineTune
-  const cents = midi * 100 - baseDetune
-  const playbackRate = 1.0 * Math.pow(2, cents / 1200)
+  // 2. Processing MIDI Velocity (1 - 127)
+  var midiVel = options.vel !== undefined ? options.vel : 100;
+  if (midiVel < 1) midiVel = 1;
+  if (midiVel > 127) midiVel = 127;
 
-  source.playbackRate.value = playbackRate
+  // We use a standard quadratic curve for dynamics (Velocity Curve).
+  // It provides an ideal balance between a quiet and a loud press.
+  var velocityGain = Math.pow(midiVel / 127, 2);
 
-  // =========================================================
-  // ИСПРАВЛЕННЫЙ РАСЧЕТ ПЕТЕЛЬ ДЛЯ ВЫРЕЗАННЫХ ЧЕРЕЗ BLOB СЭМПЛОВ
-  // =========================================================
+  // 3. Final precise calculation of note volume without clipping
+  var peakVolume = attenuationGain * velocityGain * optVol * optExp;
 
-  // Рассчитываем точные локальные индексы с учетом Coarse и Fine оффсетов генераторов SoundFont
-  const finalLocalLoopStart = startLoop + startloopAddrsOffset + (startloopAddrsCoarseOffset * 32768);
-  const finalLocalLoopEnd = endLoop + endloopAddrsOffset + (endloopAddrsCoarseOffset * 32768);
+  // Web Audio API limit: a single zone must not exceed 1.0
+  if (peakVolume > 1.0) peakVolume = 1.0;
+  if (peakVolume < 0) peakVolume = 0;
 
-  // Режим 1 — непрерывный луп, Режим 3 — луп до момента отпускания клавиши (Note Off)
-  if ((sampleModes === 1 || sampleModes === 3) && finalLocalLoopEnd > finalLocalLoopStart) {
-    const bufferLengthSamples = source.buffer.length;
+  // Calculating Pitch (Playback Rate)
+  var origPitch = options.originalPitch !== undefined ? options.originalPitch : 60;
+  var overKey = options.overridingRootKey !== undefined ? options.overridingRootKey : -1;
+  var rootKey = overKey !== -1 ? overKey : origPitch;
 
-    // Переводим локальные точки петли в секунды Web Audio API
-    if (finalLocalLoopEnd <= bufferLengthSamples) {
-      source.loopStart = finalLocalLoopStart / sampleRate;
-      source.loopEnd = finalLocalLoopEnd / sampleRate;
-      source.loop = true;
-    } else {
-      // Страховка на случай, если генераторы вытолкнули петлю за физический край буфера
-      source.loopStart = finalLocalLoopStart / sampleRate;
-      source.loopEnd = bufferLengthSamples / sampleRate;
-      source.loop = true;
+  var pitCorr = options.pitchCorrection !== undefined ? options.pitchCorrection : 0;
+  var fTune = options.fineTune !== undefined ? options.fineTune : 0;
+
+  var baseDetune = 100 * rootKey + pitCorr - fTune;
+  var cents = options.midi * 100 - baseDetune;
+  source.playbackRate.value = Math.pow(2, cents / 1200);
+
+  // Setting up sample loops
+  var sModes = options.sampleModes !== undefined ? options.sampleModes : 0;
+  var sLoop = options.startLoop !== undefined ? options.startLoop : 0;
+  var eLoop = options.endLoop !== undefined ? options.endLoop : 0;
+  var sRate = options.sampleRate !== undefined ? options.sampleRate : 44100;
+
+  var sOffset = options.startloopAddrsOffset !== undefined ? options.startloopAddrsOffset : 0;
+  var cOffset = options.startloopAddrsCoarseOffset !== undefined ? options.startloopAddrsCoarseOffset : 0;
+  var eOffset = options.endloopAddrsOffset !== undefined ? options.endloopAddrsOffset : 0;
+  var ecOffset = options.endloopAddrsCoarseOffset !== undefined ? options.endloopAddrsCoarseOffset : 0;
+
+  var locStart = sLoop + sOffset + (cOffset * 32768);
+  var locEnd = eLoop + eOffset + (ecOffset * 32768);
+
+  if ((sModes === 1 || sModes === 3) && locEnd > locStart) {
+    source.loopStart = locStart / sRate;
+    source.loopEnd = Math.min(locEnd, source.buffer.length) / sRate;
+    source.loop = true;
+  }
+  if (sModes === 3) source.isSampleMode3 = true;
+
+  // Creating nodes and applying a full DAHDSR envelope
+  var volume = ctx.createGain();
+  var panner = ctx.createStereoPanner();
+  panner.pan.value = (options.pan !== undefined ? options.pan : 0) / 1000;
+
+  // Extracting SoundFont time parameters (in timecents; default is -12000 = ~0 sec)
+  var delayVol = options.delayVolEnv !== undefined ? options.delayVolEnv : -12000;
+  var attackVol = options.attackVolEnv !== undefined ? options.attackVolEnv : -12000;
+  var holdVol = options.holdVolEnv !== undefined ? options.holdVolEnv : -12000;
+  var decayVol = options.decayVolEnv !== undefined ? options.decayVolEnv : -12000;
+
+  // Sustain level (in decibels of attenuation; 0 = full level, 1000 = silence)
+  var sustainVol = options.sustainVolEnv !== undefined ? options.sustainVolEnv : 0;
+
+  // Converting time-cents into seconds
+  var dSec = tc2s(delayVol);
+  var aSec = tc2s(attackVol);
+  var hSec = tc2s(holdVol);
+  var dcSec = tc2s(decayVol);
+
+  // Convert SoundFont centibels (cB) into a linear coefficient (by dividing by 2000, per the SF2 specification)
+  var sustainGain = peakVolume * Math.pow(10, -sustainVol / 2000);
+
+  // Scheduling points on the Web Audio API timeline
+  var t0 = time;
+  var tDelay = t0 + dSec;
+  var tAttack = tDelay + aSec;
+  var tHold = tAttack + hSec;
+  var tDecay = tHold + dcSec;
+
+  // Delay stage (silence at the start)
+  volume.gain.setValueAtTime(0, t0);
+  if (dSec > 0) volume.gain.setValueAtTime(0, tDelay);
+
+  // Attack stage (rise to the maximum peakVolume, taking Velocity into account)
+  volume.gain.linearRampToValueAtTime(peakVolume, tAttack);
+
+  // Hold stage (sustaining maximum volume)
+  volume.gain.setValueAtTime(peakVolume, tHold);
+
+  // Decay stage (volume drop from the peak to the sustain level)
+  volume.gain.linearRampToValueAtTime(sustainGain, tDecay);
+
+  // Node switching
+  source.connect(volume);
+  volume.connect(panner);
+  panner.connect(out);
+  source.start(t0);
+
+  bufNode = source;
+  volNode = volume;
+  panNode = panner;
+
+  return function(end) {
+    if (end === undefined) end = ctx.currentTime;
+
+    if (source.isSampleMode3) source.loop = false;
+
+    // Reading the Release time from a SoundFont
+    var rVol = options.releaseVolEnv !== undefined ? options.releaseVolEnv : -12000;
+    var rSec = tc2s(rVol);
+
+    // Keeping it within reasonable limits
+    if (rSec > 2.0) rSec = 2.0;
+    if (rSec < 0.001) rSec = 0.001;
+
+    // We read the current volume. If Decay has already turned off the box,
+    // currentGain will be equal to zero, and we will instantly close the note without a click.
+    var currentGain = volume.gain.value;
+    if (currentGain < 0.0001) {
+        currentGain = 0.0001;
+        rSec = 0.001;
     }
-  }
 
-  // Запоминаем режим 3, чтобы корректно отработать фазу затухания
-  if (sampleModes === 3) {
-    source.isSampleMode3 = true;
-  }
+    // Gently fade out the remaining sound exponentially
+    volume.gain.cancelScheduledValues(end);
+    volume.gain.setValueAtTime(currentGain, end);
+    volume.gain.exponentialRampToValueAtTime(0.0001, end + rSec);
 
-  const unimplemented = Object.keys(rest).filter(
-    k => !["name", "instrument", "keyRange", "sampleID", "end"].includes(k)
-  )
-
-  const volume = ctx.createGain()
-
-  const volEnv = [
-    time,
-    0,
-    tc2s(vel)*vol*exp,
-    tc2s(delayVolEnv),
-    tc2s(attackVolEnv),
-    tc2s(holdVolEnv),
-    tc2s(decayVolEnv),
-    sustainVolEnv >= 960 ? 0 : 1 - normalizePermille(sustainVolEnv),
-    tc2s(releaseVolEnv)
-  ]
-  const release = volume.gain.dahdsr(...volEnv)
-  const panner = ctx.createStereoPanner()
-  panner.pan.value = pan / 1000
-
-  source.connect(volume)
-  volume.connect(panner)
-  panner.connect(out)
-
-  source.start(time)
-
-  bufNode=source;
-  volNode=volume;
-  panNode=panner;
-
-  return (end = ctx.currentTime) => {
-    // Если это был режим 3, отключаем петлю при Note Off, чтобы нота плавно ушла в оригинальный "хвост" записи
-    if (source.isSampleMode3) {
-      source.loop = false;
-    }
-    source.stop(end + tc2s(releaseVolEnv))
-    release(end)
-  }
+    // We completely stop the audio nodes.
+    volume.gain.setValueAtTime(0, end + rSec);
+    source.stop(end + rSec);
+  };
 }
 
+/**
+ * Converts 16-bit PCM sample data into a Web Audio API AudioBufferSourceNode and starts it.
+ *
+ * @since 1.0.0
+ *
+ * @param {AudioContext} ctx     The Web Audio API AudioContext instance.
+ * @param {Object}       sample  The SoundFont sample object containing `header` and `data` (Int16Array).
+ * @param {AudioNode}    out     The destination audio node.
+ * @param {Object}       options Optional playback and generator parameters.
+ * @return {Function} Callback function `(end)` to release and stop the playing note.
+ */
 function getBufferSourceFromSample(ctx, sample, out, options = {}) {
   const { header, data: int16 } = sample
 
-  // Предохранитель: если сэмпл пустой, создаем микро-тишину, чтобы синтезатор не падал
+  // Safeguard: if the sample is empty, create a micro-silence to prevent the synthesizer from crashing.
   if (!int16 || int16.length === 0) {
     const emptyBuffer = ctx.createBuffer(1, 1, header.sampleRate || 44100);
     const source = ctx.createBufferSource();
@@ -136,7 +209,7 @@ function getBufferSourceFromSample(ctx, sample, out, options = {}) {
     return applyOptions(ctx, source, out, { ...header, ...options });
   }
 
-  // Преобразуем 16-битный Int16Array в 32-битный Float32Array для Web Audio API
+  // Convert a 16-bit Int16Array to a 32-bit Float32Array for the Web Audio API
   const float32 = new Float32Array(int16.length)
   for (let i = 0; i < int16.length; i++) {
     float32[i] = int16[i] / 32768
@@ -149,33 +222,33 @@ function getBufferSourceFromSample(ctx, sample, out, options = {}) {
   const source = ctx.createBufferSource()
   source.buffer = buffer
 
-  options = { ...header, ...options } // Объединяем статические заголовки сэмплов с динамическими параметрами зоны
+  // Combine static sample headers with dynamic zone parameters
+  options = { ...header, ...options }
+
   return applyOptions(ctx, source, out, options)
 }
 
-function readableGenerators(unreadable) {
-  return Object.fromEntries(
-    Object.entries(unreadable).map(([key, value]) => {
-      const name = generators[key]
-      if (["keyRange", "velRange"].includes(name)) {
-        return [name, value.range]
-      }
-      return [name, value.value]
-    })
-  )
-}
+/**
+ * Determines whether a preset or instrument zone covers a given MIDI note number.
+ *
+ * @since 1.0.0
+ *
+ * @param {Object} zone The preset or instrument zone object.
+ * @param {number} midi The MIDI note number (0–127).
+ * @return {boolean} True if the MIDI note falls within the zone's key range.
+ */
 const isActiveZone = (zone, midi) =>
   !zone.keyRange || (zone.keyRange.lo <= midi && midi <= zone.keyRange.hi)
 
-const mergeGenerators = (preset, instrument, izone, pzone) => {
-  Object.fromEntries(
-    Object.entries(generators).map(([index, key]) => [
-      key,
-      getGeneratorValue(parseInt(index), izone, instrument, pzone, preset)
-    ])
-  )
-}
-
+/**
+ * Retrieves all active instrument zones with merged generator values for a specific MIDI note.
+ *
+ * @since 1.0.0
+ *
+ * @param {Object} preset The SoundFont preset object.
+ * @param {number} midi   The MIDI note number (0–127).
+ * @return {Array<Object>} List of active instrument zones with a `mergedGenerators` property.
+ */
 const getActiveZones = (preset, midi) => {
   // console.log('preset', preset);
   const activeZones = preset.zones
@@ -197,23 +270,36 @@ const getActiveZones = (preset, midi) => {
   return activeZones
 }
 
-// 1. Добавляем ключевое слово async к функции плеера
+/**
+ * Asynchronously loads sample data for active zones and starts playing a preset note.
+ *
+ * @since 1.0.0
+ *
+ * @param {AudioContext} ctx    The Web Audio API AudioContext instance.
+ * @param {Object}       preset The SoundFont preset object.
+ * @param {number}       midi   The MIDI note number (0–127).
+ * @param {number}       vel    The MIDI note velocity (1–127).
+ * @param {number}       vol    Channel or master volume multiplier.
+ * @param {number}       exp    Expression controller multiplier.
+ * @param {AudioNode}    out    The destination audio node.
+ * @param {number}       time   Optional scheduled start time in seconds. Defaults to `ctx.currentTime`.
+ * @return {Promise<Function>} Promise resolving to a release callback `(end)` for stopping the note.
+ */
 const startPresetNote = async (ctx, preset, midi, vel, vol, exp, out, time = ctx.currentTime) => {
   const zones = getActiveZones(preset, midi)
 
-  // 2. Асинхронно подгружаем данные для каждой активной зоны ноты
+  // 2. Asynchronously load data for each active note zone
   for (const zone of zones) {
     if (zone.sample && !zone.sample.data) {
-      // Проверяем: если у сэмпла есть ваш оптимизированный метод getAudioData
+      // Let's check: if the sample has an optimized getAudioData method
       if (typeof zone.sample.getAudioData === 'function') {
-        // Мгновенно вырезаем нужный кусочек из Blob на жестком диске и кладем в .data
+        // Extract the required piece from the Blob on the hard drive and place it into .data
         zone.sample.data = await zone.sample.getAudioData();
       }
     }
   }
 
-  // 3. Теперь zone.sample.data гарантированно содержит Int16Array!
-  // Оригинальная синхронная функция getBufferSourceFromSample отработает идеально.
+  // 3. Now zone.sample.data contains an Int16Array
   const releases = zones.map(zone =>
     getBufferSourceFromSample(ctx, zone.sample, out, {
       ...zone.mergedGenerators,

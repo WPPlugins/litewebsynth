@@ -1,30 +1,84 @@
 /**
- * Description: WebAudio interface of Synthesizer.
+ * WebAudio Interface and UI Controller for LiteWebSynth.
  *
- * @package     LiteWebSynth
- * @category    module js
- * @author      Oleg Klenitsky <https://adminkov.bcr.by/midi/>
- * @copyright
- * @license     GPL-2.0-or-later
+ * Manages application startup, MIDI device routing, GM/GS/XG SoundFont switching,
+ * multi-track sequencer views, oscilloscope controls, and file import/export workflows.
+ *
+ * @package    LiteWebSynth
+ * @subpackage CoreInterface
+ * @author     Oleg Klenitsky <https://adminkov.bcr.by/midi/>
+ * @license    GPL-2.0-or-later
+ * @since      1.0.0
  */
 
 "use strict";
 
-const LWS_DB = {
-  name    : 'SoundFontsDB',
-  version : 1,
-  store_1 : 'catalog',      // Каталог SoundFont2
-  store_2 : 'files',        // Бинарные данные SoundFont2
-  store_3 : 'midi_catalog', // Каталог тестовых MIDI (Шаг 1 и Шаг 3)
-  store_4 : 'midi_files',   // Бинарные данные MIDI файлов
+/**
+ * IndexedDB configuration schema for SoundFonts and MIDI files.
+ *
+ * @since 1.0.0
+ * @type {Object}
+ * @property {string} name      Database name ('SoundFontsDB').
+ * @property {number} version   Database schema version.
+ * @property {string} store_sf2 Object store name for SF2 SoundFont binaries.
+ * @property {string} store_mid Object store name for MIDI binaries.
+ * @property {string} idx_sf2   Index name for querying SoundFonts.
+ * @property {string} idx_mid   Index name for querying MIDI files.
+ */
+var LWS_DB = {
+  name       : 'SoundFontsDB',
+  version    : 2,
+  store_sf2  : 'sf2_files',
+  store_mid  : 'mid_files',
+  idx_sf2    : 'sf2_idx',   // Index name for SoundFonts
+  idx_mid    : 'mid_idx'    // Index name for MIDI files (strict!)
 };
-// Объявляем пустой объект-кэш для UI
-const LWS_UI = {
+
+/**
+ * UI element cache object.
+ *
+ * @since 1.0.0
+ * @type {Object}
+ * @property {HTMLElement|null} informPanel Reference to the status information panel.
+ */
+var LWS_UI = {
   informPanel: null,
 };
 
+/**
+ * Active SoundFont (SF2) file state container.
+ *
+ * @since 1.0.0
+ * @type {Object}
+ * @property {Object|null}      fileObjStruct Parsed SF2 internal data structure.
+ * @property {Blob|File|null}   fileObj       Raw SF2 binary file object.
+ * @property {number|string|null} fileObjId   Database record identifier.
+ * @property {string|null}      fileObjName   Filename of the active SoundFont.
+ */
+var LWS_SF2 = {
+  fileObjStruct: null,
+  fileObj: null,
+  fileObjId: null,
+  fileObjName: null
+};
+
+/**
+ * Active Basic Pitch AI transcription engine instance.
+ *
+ * @since 1.1.2
+ * @type {Object|null}
+ */
+var bpInstance = null;
+
+/**
+ * Current MIDI synthesis standard ('GM', 'GS', or 'XG').
+ *
+ * @since 1.0.0
+ * @type {string}
+ */
 var standMidi = "GM";
-var audiograph_node_click;
+
+var audiograph_node_click = "";
 var audiograph_node = "";
 var viewOscillograph = false;
 
@@ -33,6 +87,7 @@ var curPreset;
 var curProg;
 var curOct;
 var curNote;
+var curVel;
 var curCh;
 
 var midiPort     = [];
@@ -44,22 +99,23 @@ var kbd;
 
 var pressBtn = "";
 
-var audiograph_click  = false;
-var audiograph_move   = false;
-var canvas_audiograph = false;
-var sh_mousedown      = false;
-var sh_mouseup        = false;
-var vol_change_event  = false;
-var rev_change_event  = false;
+var oscillograph_click = false;
+var audiograph_click   = false;
+var audiograph_move    = false;
+var canvas_audiograph  = false;
+var sh_mousedown       = false;
+var sh_mouseup         = false;
+var vol_change_event   = false;
+var rev_change_event   = false;
 
 var compThreshold_change_event = false;
-var compKnee_change_event       = false;
-var compRatio_change_event      = false;
-var compAttack_change_event     = false;
-var compRelease_change_event    = false;
+var compKnee_change_event      = false;
+var compRatio_change_event     = false;
+var compAttack_change_event    = false;
+var compRelease_change_event   = false;
 
 var conv_duration_change_event = false;
-var conv_decay_change_event  = false;
+var conv_decay_change_event    = false;
 
 var cnv_vert_kbd_mousedown  = false;
 var cnv_vert_kbd_mouseup    = false;
@@ -74,23 +130,30 @@ var prog_num_input_event    = false;
 
 var arrReport = [];
 
+/**
+ * Initializes the IndexedDB database, verifies SoundFont settings, and launches
+ * the main application interface once the window finishes loading.
+ *
+ * @since 1.0.0
+ * @async
+ * @return {Promise<void>}
+ */
 window.onload = async () => {
-  console.log("[LWS Старт] Step 1: Open the SoundFontsDB database...");
+  console.log("[LWS Start] Step 1: Open the SoundFontsDB database...");
   try {
-    // 2. СТРОГО ЖДЕМ, пока база данных откроется и запишется в переменную SoundFontsDB
-    const dbResult = await openSoundFontsDB();
-    console.log("[LWS Старт] Step 2:", dbResult); // Выведет "SoundFontsDB successfully loaded"
+    // 1. WAIT until the database opens and is assigned to the SoundFontsDB variable
+    const dbResult = await initSoundFontsDB();
+    console.log("[LWS Start] Step 2:", dbResult); // It will output "SoundFontsDB successfully loaded".
 
-    // 3. Запускаем проверку стандартов (из вашей старой строчки .then(result => ...))
+    // 2. Initiating standards check.
     checkStandardSF();
 
-    // 4. И только теперь, когда база данных гарантированно готова к работе,
-    // запускаем вашу сумасшедшим образом длинную функцию InitApp()!
-    console.log("[LWS Старт] Step 3: Start the main interface InitApp()...");
+    // 3. Once the database is ready for use, we call InitApp().
+    console.log("[LWS Start] Step 3: Start the main interface InitApp()...");
     InitApp();
 
   } catch (error) {
-    console.error("[LWS Старт] Critical error while starting the application:", error);
+    console.error("[LWS Start] Critical error while starting the application:", error);
     const panel = document.getElementById("inform_panel");
     if (panel) {
       panel.textContent = "Database initialization error.";
@@ -98,26 +161,36 @@ window.onload = async () => {
   }
 };
 
-// Безопасный асинхронный запуск всего приложения
+/**
+ * Safely initializes the SoundFontsDB IndexedDB connection and starts the main UI.
+ *
+ * @since 1.0.0
+ * @async
+ * @return {Promise<void>}
+ */
 async function LWS_StartApplication() {
-  console.log("[LWS Старт] Opening the SoundFontsDB database...");
+  console.log("[LWS Start] Opening the SoundFontsDB database...");
   try {
-    // 1. Строго ждем, пока отработает openSoundFontsDB() из файла sf2SynthDB.js
-    await openSoundFontsDB();
-    console.log("[LWS Старт] The database is ready. Launching the main interface...");
+    // 1. We wait for initSoundFontsDB() from the file sf2SynthDB.js to finish executing.
+    await initSoundFontsDB();
+    console.log("[LWS Start] The database is ready. Launching the main interface...");
 
-    // 2. И только теперь вызываем вашу оригинальную длинную функцию InitApp()!
+    // 2. We call the InitApp() function.
     InitApp();
 
   } catch (error) {
-    console.error("[LWS Старт] Critical error: application not running!", error);
+    console.error("[LWS Start] Critical error: application not running!", error);
     const panel = document.getElementById("inform_panel");
     if (panel) panel.textContent = "Database initialization error.";
   }
 }
 
 /**
- * Main function.
+ * Initializes DOM references, synthesizer parameters, and binds all UI event listeners
+ * for knobs, sliders, virtual keyboards, and audio graph canvases.
+ *
+ * @since 1.0.0
+ * @return {void}
  */
 function InitApp(){
   InitMidi();
@@ -226,14 +299,10 @@ function InitApp(){
               document.getElementById("inform_panel").innerHTML = "Out of keyRange";
               return;
             }
-            let preset = dataNote.preset;
-            let activeZones = synth.getProgNoteSF(curBank, curProg, curNote);
+            let activeZones = getActiveZones(dataNote.preset, curNote);
+            synth.setProgNoteSF(curBank, curProg, curNote, activeZones);
 
-            if(undefined == activeZones) {
-              activeZones = getActiveZones(preset, curNote);
-              synth.setProgNoteSF(curBank, curProg, curNote, activeZones);
-            }
-            tblTimbreSF(activeZones);
+            tblTimbreSF(dataNote);
             audioNodesDiagram();
           }
         }
@@ -255,6 +324,12 @@ function InitApp(){
 
     if (false == sh_mousedown) {
       sh.addEventListener("mousedown",function(e) {
+        audiograph_node_click = "";
+        //noteOn...
+        kbd.setNote(1, curNote);
+        audioNodesDiagram();
+        synth.send([0x90+curCh,curNote,100]);
+
         if(ctxRange){
           let lastIndex = arrNotesTrack.length-1;
           let posY = arrNotesTrack[lastIndex-(curNote-21)];
@@ -263,212 +338,124 @@ function InitApp(){
           ctxRange.strokeRect(2, posY, 40, 10);
           ctxRange.fillRect(2, posY, 40, 10);
         }
-        if(9 == curCh){
-          prog.value = curNote;
-          ProgChange();
-          let prog_num = curNote;
-          document.getElementById("prog_num").value = prog_num;
-          let prog_name = synth.getProgNameGM(1,curNote-35);
-          document.getElementById("prog_name").innerHTML = prog_name;
-
-          document.getElementById("head_soundeditorGM").innerHTML = "Timbre Editor of program[" + prog_num + "] " + prog_name;
-
-          var w=synth.drummap[curNote-35];
-          if(undefined == w){
-            document.getElementById("prog1").style.visibility = "hidden";
-            document.getElementById("prog2").style.visibility = "hidden";
-            document.getElementById("prog3").style.visibility = "hidden";
-            document.getElementById("prog4").style.visibility = "hidden";
-            document.getElementById("oscs").style.visibility = "hidden";
-            document.getElementById("head_soundeditorGM").innerHTML = "Timbre Editor";
-            return;
-          }
-          document.getElementById("oscs").style.visibility = "visible";
-
-          ViewParam(w);
-          EnableRow();
-          audioNodesDiagram();
-        }else{
-          if("GM" == standMidi){
-            tblTimbreGM();
-          }else{
-            let dataNote = soundFont.getKeyData(curBank, curProg, curNote);
-            if(null == dataNote){
-              document.getElementById("inform_panel").style.color = "red";
-              document.getElementById("inform_panel").innerHTML = "Out of keyRange";
-              return;
-            }
-            let preset = dataNote.preset;
-            let activeZones = synth.getProgNoteSF(curBank, curProg, curNote);
-
-            if(undefined == activeZones) {
-              activeZones = getActiveZones(preset, curNote);
-              synth.setProgNoteSF(curBank, curProg, curNote, activeZones);
-            }
-            tblTimbreSF(activeZones);
-            audioNodesDiagram();
-            //noteOn...
-            synth.send([0x90+curCh,curNote,100]);
-            kbd.setNote(1, curNote);
-          }
-        }
+        sh_mousedown = true;
       });
-      sh_mousedown = true;
     }
     if (false == sh_mouseup) {
       sh.addEventListener("mouseup",function(e) {
-        let interval = setTimeout(() => {
-          kbd.setNote(0, curNote);
-          drawVertKbd();
-          synth.send([0x80+curCh,curNote,0]);
-          clearTimeout(interval);
-        }, 500);
+        //noteOff...
+        kbd.setNote(0, curNote);
+        drawVertKbd();
+        synth.send([0x80+curCh,curNote,100]);
       });
       sh_mouseup = true;
     }
     if (false == vol_change_event) {
       vol.addEventListener("change",function(e) {
         if(typeof(synth)!="undefined"){
-          synth.masterVol=e.target.value;
+          synth.masterVol=parseFloat(parseFloat(e.target.value).toFixed(2));
         }
         if(false == synth.playing){
-          synth.send([0x90+curCh,curNote,100],0);
-          let interval = setTimeout(() => {
-            synth.send([0x80+curCh,curNote,100],0);
-            clearTimeout(interval);
-          }, 500);
+          synth.send([0x90+curCh,curNote,100],0.5);
         }
-       drawInfoBox();
       });
       vol_change_event = true;
     }
     if (false == rev_change_event) {
       rev.addEventListener("change",function(e) {
         if(typeof(synth)!="undefined"){
-          synth.reverbLev=e.target.value;
+          synth.reverbLev=parseFloat(parseFloat(e.target.value).toFixed(2));
         }
         if(false == synth.playing){
-          synth.send([0x90+curCh,curNote,100],0);
-          let interval = setTimeout(() => {
-            synth.send([0x80+curCh,curNote,100],0);
-            clearTimeout(interval);
-          }, 500);
+          synth.send([0x90+curCh,curNote,100],0.5);
         }
-        drawInfoBox();
       });
       rev_change_event = true;
     }
     if (false == compThreshold_change_event) {
-      comp_threshold.addEventListener("change",function(e) {
-        if(typeof(synth)!="undefined"){
-          synth.compThreshold=e.target.value;
+      comp_threshold.addEventListener("change", function(e) {
+        if (typeof(synth) != "undefined") {
+          // A single `parseFloat` is sufficient; round to 1 decimal place for decibels (e.g., -14.5).
+          synth.compThreshold = parseFloat(parseFloat(e.target.value).toFixed(1));
         }
-        if(false == synth.playing){
-          synth.send([0x90+curCh,curNote,100],0);
-          let interval = setTimeout(() => {
-            synth.send([0x80+curCh,curNote,100],0);
-            clearTimeout(interval);
-          }, 500);
+        if (false == synth.playing) {
+          synth.send([0x90 + curCh, curNote, 100], 0.5);
         }
-        drawInfoBox();
       });
       compThreshold_change_event = true;
     }
+
     if (false == compKnee_change_event) {
-      comp_knee.addEventListener("change",function(e) {
-        if(typeof(synth)!="undefined"){
-          synth.compKnee=e.target.value;
+      comp_knee.addEventListener("change", function(e) {
+        if (typeof(synth) != "undefined") {
+          synth.compKnee = parseFloat(parseFloat(e.target.value).toFixed(1));
         }
-        if(false == synth.playing){
-          synth.send([0x90+curCh,curNote,100],0);
-          let interval = setTimeout(() => {
-            synth.send([0x80+curCh,curNote,100],0);
-            clearTimeout(interval);
-          }, 500);
+        if (false == synth.playing) {
+          synth.send([0x90 + curCh, curNote, 100], 0.5);
         }
-        drawInfoBox();
       });
       compKnee_change_event = true;
     }
-    if (false == compRatio_change_event) {
-      comp_ratio.addEventListener("change",function(e) {
-        if(typeof(synth)!="undefined"){
-          synth.compRatio=e.target.value;
-        }
-        if(false == synth.playing){
-          synth.send([0x90+curCh,curNote,100],0);
-          let interval = setTimeout(() => {
-            synth.send([0x80+curCh,curNote,100],0);
-            clearTimeout(interval);
-          }, 500);
-        }
-        drawInfoBox();
-      });
 
+    if (false == compRatio_change_event) {
+      comp_ratio.addEventListener("change", function(e) {
+        if (typeof(synth) != "undefined") {
+          synth.compRatio = parseFloat(parseFloat(e.target.value).toFixed(1));
+        }
+        if (false == synth.playing) {
+          synth.send([0x90 + curCh, curNote, 100], 0.5);
+        }
+      });
       compRatio_change_event = true;
     }
+
     if (false == compAttack_change_event) {
-      comp_attack.addEventListener("change",function(e) {
-        if(typeof(synth)!="undefined"){
-          synth.compAttack=e.target.value;
+      comp_attack.addEventListener("change", function(e) {
+        if (typeof(synth) != "undefined") {
+          // Round to 3 decimal places (toFixed(3)) so as not to lose thousandths of a second (0.003).
+          synth.compAttack = parseFloat(parseFloat(e.target.value).toFixed(3));
         }
-        if(false == synth.playing){
-          synth.send([0x90+curCh,curNote,100],0);
-          let interval = setTimeout(() => {
-            synth.send([0x80+curCh,curNote,100],0);
-            clearTimeout(interval);
-          }, 500);
+        if (false == synth.playing) {
+          synth.send([0x90 + curCh, curNote, 100], 0.5);
         }
-        drawInfoBox();
       });
       compAttack_change_event = true;
     }
+
     if (false == compRelease_change_event) {
-      comp_release.addEventListener("change",function(e) {
-        if(typeof(synth)!="undefined"){
-          synth.compRelease=e.target.value;
+      comp_release.addEventListener("change", function(e) {
+        if (typeof(synth) != "undefined") {
+          // Round to 2 decimal places (e.g., 0.15 or 0.25).
+          synth.compRelease = parseFloat(parseFloat(e.target.value).toFixed(2));
         }
-        if(false == synth.playing){
-          synth.send([0x90+curCh,curNote,100],0);
-          let interval = setTimeout(() => {
-            synth.send([0x80+curCh,curNote,100],0);
-            clearTimeout(interval);
-          }, 500);
+        if (false == synth.playing) {
+          synth.send([0x90 + curCh, curNote, 100], 0.5);
         }
-        drawInfoBox();
       });
       compRelease_change_event = true;
     }
 
     if (false == conv_duration_change_event) {
-      conv_duration.addEventListener("change",function(e) {
-        if(typeof(synth)!="undefined"){
-          synth.convDuration=e.target.value.toFixed(2);
+      conv_duration.addEventListener("change", function(e) {
+        if (typeof(synth) != "undefined") {
+          // Round to 2 decimal places (e.g., 0.15 or 0.25).
+          synth.convDuration = parseFloat(Number(e.target.value).toFixed(2));
         }
-        if(false == synth.playing){
-          synth.send([0x90+curCh,curNote,100],0);
-          let interval = setTimeout(() => {
-            synth.send([0x80+curCh,curNote,100],0);
-            clearTimeout(interval);
-          }, 500);
+        if (false == synth.playing) {
+          synth.send([0x90 + curCh, curNote, 100], 0.5);
         }
-        drawInfoBox();
       });
       conv_duration_change_event = true;
     }
+
     if (false == conv_decay_change_event) {
-      conv_decay.addEventListener("change",function(e) {
-        if(typeof(synth)!="undefined"){
-          synth.convDecay=e.target.value.toFixed(2);
+      conv_decay.addEventListener("change", function(e) {
+        if (typeof(synth) != "undefined") {
+          synth.convDecay = parseFloat(Number(e.target.value).toFixed(2));
         }
-        if(false == synth.playing){
-          synth.send([0x90+curCh,curNote,100],0);
-          let interval = setTimeout(() => {
-            synth.send([0x80+curCh,curNote,100],0);
-            clearTimeout(interval);
-          }, 500);
+        if (false == synth.playing) {
+          synth.send([0x90 + curCh, curNote, 100], 0.5);
         }
-        drawInfoBox();
       });
       conv_decay_change_event = true;
     }
@@ -489,56 +476,48 @@ function InitApp(){
 
         if("GM" == standMidi){
           tblTimbreGM();
-          // --- УМНОЕ ОБНОВЛЕНИЕ ЭКРАНА ВМЕСТО ЖЕСТКОГО СБРОСА ---
-          if (typeof OscConfig !== 'undefined' && ['sw1', 'sw2', 'sw3', 'sw4'].includes(OscConfig.currentMode)) {
-            // Если открыт один из графиков AHDSR, остаемся на нем и принудительно перерисовываем
-            if (typeof drawLoop === 'function') {
-              drawLoop();
-            }
-          } else {
-            // В остальных случаях (или для безопасности) инициализируем/оставляем базовый режим sw0
-            p_swX_click(OscConfig.currentMode || "sw0");
-          }
         }else{
-          //Управление в окне Track -> Instruments (prog: Num)
+          //Controls in the Track window -> Instruments (prog: Num)
           let progName = synth.getProgNameSF(curBank, curProg);
           document.getElementById("prog_num").value = curProg;
           document.getElementById("prog_name").innerHTML = progName;
-          document.getElementById("Preset_th1").innerHTML = " Preset "+curProg;
-          let itemsTd = document.getElementById("presets").childNodes;
-          let docPrm = "";
+          document.getElementById("Preset_th1").innerHTML = "Preset "+curProg;
+          document.getElementById("informPanelEditor").innerHTML = "";
 
-          itemsTd.forEach(function(item, index){
-            let itm = item.firstChild;
-            if(itm.innerHTML){
-              if(itm.innerHTML == progName){
-                item.style.backgroundColor = "#E3E3E3";
-              }else{
-                item.style.backgroundColor = "white";
-              }
-            }else{
-              if(itm.textContent == progName){
-                item.style.backgroundColor = "#E3E3E3";
-              }else{
-                item.style.backgroundColor = "white";
-              }
+          let presets = document.getElementById("presets");
+          if(presets){
+            let itemsTd = presets.childNodes;
+            if(itemsTd){
+              itemsTd.forEach(function(item, index){
+                let itm = item.firstChild;
+                if(itm.innerHTML){
+                  if(itm.innerHTML == progName){
+                    item.style.backgroundColor = "#C3C3C3";
+                  }else{
+                    item.style.backgroundColor = "#E3E3E3";
+                  }
+                }else{
+                  if(itm.textContent == progName){
+                    item.style.backgroundColor = "#E3E3E3";
+                  }else{
+                    item.style.backgroundColor = "#C3C3C3";
+                  }
+                }
+              });
             }
-          });
-
+          }
           let numBank = 0;
           let dataNote = soundFont.getKeyData(numBank, curProg, curNote);
 
           if(null !== dataNote){
-            let preset = dataNote.preset;
-            let activeZones = synth.getProgNoteSF(curProg, curNote);
+            let activeZones = getActiveZones(dataNote.preset, curNote);
+            synth.setProgNoteSF(curBank, curProg, curNote, activeZones);
 
-            if(undefined == activeZones) {
-              activeZones = getActiveZones(preset, curNote);
-              synth.setProgNoteSF(curProg, curNote, activeZones);
-            }
-            tblTimbreSF(activeZones);
+            btns_oscGS_XG(activeZones.length);
+            tblTimbreSF(dataNote);
+            audioNodesDiagram();
 
-            //Озвучить ноту загруженного soundFonts
+            // Play a note from the loaded SoundFont
             if(false == synth.playing){
               kbd.setNote(1, curNote);
               synth.send([0x90+curCh,curNote,100]);
@@ -551,6 +530,16 @@ function InitApp(){
               }, 500);
             }
           }
+        }
+        // --- SMART SCREEN UPDATE INSTEAD OF A HARD RESET ---
+        if (typeof OscConfig !== 'undefined' && ['sw1', 'sw2', 'sw3', 'sw4'].includes(OscConfig.currentMode)) {
+          // If one of the AHDSR graphs is open, remain on it and force a redraw.
+          if (typeof drawLoop === 'function') {
+            drawLoop();
+          }
+        } else {
+          // In all other cases, we initialize/retain the base mode sw0.
+          p_swX_click(OscConfig.currentMode || "sw0");
         }
       });
       prog_change_event = true;
@@ -607,7 +596,7 @@ function InitApp(){
               return;
             }
             document.getElementById("soundeditorGM").style.display = "table";
-            document.getElementById("soundViewerGSXG").style.display = "none";
+            document.getElementById("soundEditorGSXG").style.display = "none";
 
             document.getElementById("oscs").style.visibility = "visible";
 
@@ -617,22 +606,19 @@ function InitApp(){
           }else{
             if("GM" == standMidi){
               document.getElementById("soundeditorGM").style.display = "table";
-              document.getElementById("soundViewerGSXG").style.display = "none";
+              document.getElementById("soundEditorGSXG").style.display = "none";
 
               audioNodesDiagram();
             }else{
               document.getElementById("soundeditorGM").style.display = "none";
-              document.getElementById("soundViewerGSXG").style.display = "table";
+              document.getElementById("soundEditorGSXG").style.display = "table";
 
               let dataNote = soundFont.getKeyData(curBank, curProg, curNote);
-              let preset = dataNote.preset;
-              let activeZones = synth.getProgNoteSF(curBank, curProg, curNote);
+              let activeZones = getActiveZones(dataNote.preset, curNote);
 
-              if(undefined == activeZones) {
-                activeZones = getActiveZones(preset, curNote);
-                synth.setProgNoteSF(curBank, curProg, curNote, activeZones);
-              }
-              tblTimbreSF(activeZones);
+              synth.setProgNoteSF(curBank, curProg, curNote, activeZones);
+
+              tblTimbreSF(dataNote);
               audioNodesDiagram();
             }
             kbd.setNote(1, curNote);
@@ -685,12 +671,14 @@ function InitApp(){
       audiograph.addEventListener("mousemove",function(e) {
         audiograph_check_pos(e);
       });
+      audiograph_move = true;
     }
     if (false == audiograph_click) {
       audiograph.addEventListener("click",function(e) {
         audiograph_node_click = audiograph_node;
-        drawInfoBox();
+        audioNodesDiagram();
       });
+      audiograph_click = true;
     }
 
     synth.analysVol = 4;
@@ -698,55 +686,79 @@ function InitApp(){
     document.getElementById("prog_num").value = "0";
     document.getElementById("prog_name").innerHTML = synth.getProgNameGM(0, 0);
 
-    //Первый старт
+    // First Start.
   }).then(() => {
     ProgChange();
     tblTimbreGM();
-    initLiteWebSynthOsc(canvas_osc, synth, tblGM);
+    if(false == oscillograph_click){
+      initLiteWebSynthOsc(canvas_osc, synth, tblGM);
+    }
+    oscillograph_click = true;
   });
 }
 
 /**
- * ЛЕВЫЙ ПОЛЗУНОК: Принимает значения от 0 до 7
- * @param {number|string} index - Индекс шага
+ * Adjusts the horizontal timebase / FFT resolution of the oscilloscope.
+ *
+ * Updates the AnalyserNode FFT size in live mode or redraws the waveform in
+ * static SoundFont sample inspection mode.
+ *
+ * @since 1.0.0
+ *
+ * @param {number|string} index Step index from 0 (4096 FFT) to 7 (32 FFT).
+ * @return {void}
  */
 function setOscillographScaleX(index) {
     const val = parseInt(index);
     if (val >= 0 && val <= 7) {
         OscConfig.scaleX = val;
 
-        // КОРРЕКЦИЯ: Применяем изменения к звуковому ядру на лету,
-        // только если прибор включен и запущен режим живого звука (sw0)
+        // 1. LIVE SOUND MODE
         if (OscConfig.isPowerOn && OscConfig.currentMode === 'sw0') {
             const synth = OscConfig.synth;
             const analyzer = synth && synth.getAnalyzerMain ? synth.getAnalyzerMain() : null;
             if (analyzer) {
-                // Массив значений fftSize, строго соответствующий индексам 0..7
-                const fftSizes = {
-                    0: 4096, 1: 2048, 2: 1024, 3: 512,
-                    4: 256,  5: 128,  6: 64,   7: 32
-                };
+                const fftSizes = { 0: 4096, 1: 2048, 2: 1024, 3: 512, 4: 256, 5: 128, 6: 64, 7: 32 };
                 analyzer.fftSize = fftSizes[val] || 1024;
             }
+        }
+
+        // 2. SOUNDFONT SAMPLE MODE
+        else if (OscConfig.isPowerOn && OscConfig.drawCurve === 'smpl') {
+            // Calculate the current row number from the mode (e.g., "sw2" -> 2)
+            const lineNumber = parseInt(OscConfig.currentMode.replace('sw', ''), 10) || 1;
+            drawaSmplesGSXG(lineNumber);
         }
     }
 }
 
 /**
- * ПРАВЫЙ ПОЛЗУНОК: Чувствительность по вертикали (-4..4)
+ * Adjusts the vertical amplitude sensitivity of the oscilloscope.
+ *
+ * @since 1.0.0
+ *
+ * @param {number|string} step Sensitivity step ranging from -4 to 4.
+ * @return {void}
  */
 function setOscillographScaleY(step) {
-    const val = parseInt(step);
-    if (val >= -4 && val <= 4) {
-        OscConfig.scaleY = val;
-        // Для sw1-sw4 ничего делать не нужно — функция drawLiveAudioWave сама
-        // подхватит это значение при следующем кадре анимации sw0.
+  const val = parseInt(step);
+  if (val >= -4 && val <= 4) {
+    OscConfig.scaleY = val;
+
+    // Adding an update ONLY for the static mode of a SoundFont sample.
+    if (OscConfig.isPowerOn && OscConfig.drawCurve === 'smpl') {
+      const lineNumber = parseInt(OscConfig.currentMode.replace('sw', ''), 10) || 1;
+      drawaSmplesGSXG(lineNumber);
     }
+  }
 }
 
 /**
- * Check standard SoundFonts
- * @return {[type]} [description]
+ * Checks localStorage for selected GS and XG SoundFonts and updates the visibility
+ * of the corresponding front-panel standard switches.
+ *
+ * @since 1.0.0
+ * @return {void}
  */
 function checkStandardSF(){
   let itemsGS = localStorage.getItem("soundFontsGS");
@@ -800,6 +812,16 @@ function checkStandardSF(){
     document.getElementById("p_XG").style.visibility = "hidden";
   }
 }
+
+/**
+ * Creates an interactive SVG rectangle element on the piano roll canvas representing
+ * a newly recorded MIDI note with drag-to-move and resize capabilities.
+ *
+ * @since 1.0.0
+ *
+ * @param {number} noteNum MIDI note number (0–127).
+ * @return {void}
+ */
 function addRecNewNote(noteNum){
   let ppqn = synth.getPPQN();
   let valTransform = "scale("+scale+", 1)";
@@ -897,21 +919,34 @@ function addRecNewNote(noteNum){
   });
   svgBody.appendChild(rect);
 }
+
+/**
+ * Processes incoming hardware Web MIDI messages, triggers synthesizer noteOn/noteOff
+ * events, updates keyboard visuals, and records notes when recording mode is active.
+ *
+ * @since 1.0.0
+ *
+ * @param {MIDIMessageEvent} e Web MIDI API message event object.
+ * @return {void}
+ */
 function MidiIn(e){
   let ppqn = synth.getPPQN();
 
   curNote = e.data[1];
+  curVel  = e.data[2];
+
+  audiograph_node_click = "";
 
   if(synth){
     if(0 == e.data[2]){
-      //noteOff
+      //noteOff.
       synth.send([0x80+curCh,curNote+curOct*12,0]);
       drawVertKbd();
       kbd.setNote(0, curNote+curOct*12);
       audioNodesDiagram();
     }else{
-      //noteOn
-      synth.send([0x90+curCh,curNote+curOct*12,100]);
+      //noteOn.
+      synth.send([0x90+curCh,curNote+curOct*12,curVel]);
       kbd.setNote(1, curNote+curOct*12);
       if(ctxRange){
         let lastIndex = arrNotesTrack.length-1;
@@ -928,11 +963,11 @@ function MidiIn(e){
 
     if("btn_record" == pressBtn && "" !== selTrackNum) {
       let numNote = e.data[1];
-      //noteOn...
+      //noteOn.
       if(0 !== e.data[2]){
         arrNotesRecord[numNote] = {"offset":(rec_cur_tick-ppqn/4), "delta":0, "velocity":e.data[2]};
       }else{
-      //noteOff...
+      //noteOff.
         arrNotesRecord[numNote].delta = (rec_cur_tick-ppqn/4) - arrNotesRecord[numNote].offset;
         addRecNewNote(numNote);
       }
@@ -940,6 +975,15 @@ function MidiIn(e){
     document.getElementById("shotBtn").innerHTML=synth.arrNotes[curNote-21];
   }
 }
+
+/**
+ * Binds the active 'midimessage' event listener to the selected hardware MIDI input port.
+ *
+ * @since 1.0.0
+ *
+ * @param {number} n Index of the MIDI input port in the midiPort array.
+ * @return {void}
+ */
 function SelectMidi(n){
   document.getElementById("sel_kbd").selectedIndex = n+1;
   if(currentPort >= 0)
@@ -951,243 +995,112 @@ function SelectMidi(n){
 }
 
 /**
- * Инициализация MIDI при загрузке страницы
+ * Requests Web MIDI API hardware access and loads the default calibration MIDI track
+ * ('ws.mid') from IndexedDB or triggers background cloud benchmark deployment.
+ *
+ * @since 1.0.0
+ * @async
+ * @return {Promise<void>}
  */
 async function InitMidi() {
-  console.log("[LWS Инициализация] Запуск функции InitMidi()...");
+  console.log("[LWS-INIT] Running InitMidi() function...");
+
+  if(navigator.requestMIDIAccess){
+    navigator.requestMIDIAccess().then(
+      function(access){
+        console.log("MIDI ready.");
+        setTimeout(function(){
+          var it=access.inputs.values();
+          for(var i=it.next();!i.done;i=it.next()){
+            var e=document.createElement("option");
+            e.innerHTML=i.value.name;
+            document.getElementById("sel_kbd").appendChild(e);
+            midiPort.push(i.value);
+          }
+          if(midiPort.length>0)
+            SelectMidi(0);
+        },10);
+      },
+      function(){
+        console.log("MIDI is not available.");
+      }
+    );
+  }
 
   try {
-    // Ищем ws.mid строго на своей полке — в хранилище для бинарных MIDI (store_4)
-    const cachedData = await new Promise((resolve) => {
+    // Use fast index lookup on the monolithic LWS_DB.store_mid ('mid_files').
+    const cachedRecord = await new Promise((resolve) => {
       try {
-        const tx = SoundFontsDB.transaction([LWS_DB.store_4], 'readonly');
-        const store = tx.objectStore(LWS_DB.store_4);
-        const req = store.get('ws.mid');
+        const tx = SoundFontsDB.transaction([LWS_DB.store_mid], 'readonly');
+        const store = tx.objectStore(LWS_DB.store_mid);
+        const index = store.index(LWS_DB.idx_mid);
+        const req = index.get('ws.mid');
 
-        req.onsuccess = () => resolve(req.result);
+        req.onsuccess = () => resolve(req.result || null);
         req.onerror = () => resolve(null);
       } catch (e) {
         resolve(null);
       }
     });
 
-    if (cachedData && cachedData.data) {
-      console.log("[InitMidi] Все 11 калибровочных треков уже в store_4 (midi_files). Сеть не нужна.");
+    // Verify record exists and contains valid monolithic fileData (ArrayBuffer).
+    if (cachedRecord && cachedRecord.fileData) {
+      console.log("[LWS-INIT] Calibration track 'ws.mid' found in monolithic storage. No network required.");
 
-      // Найдено локально: устанавливаем src для существующего на странице тинисинта
-      setSynthSource(cachedData.data);
+      // Set the src payload into your active synth engine using the correct field name.
+      setSynthSource(cachedRecord.fileData);
 
-      document.getElementById("file_name_midi").value = 'ws.mid';
-      document.getElementById("file_size_midi").value = formatBytes(cachedData.data.byteLength);
+      const midiFileNameElement = document.getElementById("file_name_midi");
+      const midiFileSizeElement = document.getElementById("file_size_midi");
+
+      if (midiFileNameElement) midiFileNameElement.value = 'ws.mid';
+      if (midiFileSizeElement) midiFileSizeElement.value = formatBytes(cachedRecord.fileData.byteLength);
     } else {
-      console.log("%c[InitMidi] Хранилище MIDI (store_4) пустое. Запуск фонового переноса тестов...", "color: #00bcd4;");
-
-      // Передаем true, чтобы после скачивания скрипт также установил src в плеер
-      lwsDownloadBenchmarksToIndexedDB(true);
+      // Monolithic store is empty on the user's LocalHost -> Trigger cloud deployment background task.
+      console.log("%c[LWS-INIT] Monolithic MIDI storage is empty. Launching cloud benchmark deployment...", "color: #00bcd4;");
+      lwsDownloadBenchmarksToIndexedDB();
     }
-
   } catch (error) {
-    console.error("[InitMidi] Сбой при инициализации тестов:", error);
+    console.error("[LWS-INIT] Critical failure during calibration track initialization:", error);
   }
 }
 
 /**
- * Вспомогательная функция для конвертации ArrayBuffer в Blob URL и установки в src плеера
+ * Converts a raw MIDI ArrayBuffer into an Object URL and assigns it to the synthesizer element.
+ *
+ * @since 1.0.0
+ *
+ * @param {ArrayBuffer} arrayBuffer Raw binary MIDI file data.
+ * @return {void}
  */
 function setSynthSource(arrayBuffer) {
   try {
     const synth = document.getElementById('tinysynth');
     if (!synth) {
-      console.error("[InitMidi] Элемент #tinysynth не найден на странице!");
+      console.error("[InitMidi] Element #tinysynth not found on page!");
       return;
     }
 
-    // Создаем Blob из ArrayBuffer (тип аудио/миди)
+    // Creating a Blob from an ArrayBuffer (audio/MIDI type).
     const blob = new Blob([arrayBuffer], { type: 'audio/midi' });
 
-    // Генерируем временную URL-ссылку blob:http...
+    // Generating a temporary blob:http URL.
     const blobUrl = URL.createObjectURL(blob);
 
-    // Назначаем в src существующего элемента
+    // Assign to the src of an existing element.
     synth.src = blobUrl;
-    console.log("[InitMidi] Элемент #tinysynth успешно инициализирован файлом ws.mid через Blob URL.");
+    console.log("[InitMidi] The #tinysynth element was successfully initialized with the ws.mid file via a Blob URL.");
   } catch (e) {
-    console.error("[InitMidi] Ошибка при установке src для тинисинта:", e);
+    console.error("[InitMidi] Error setting src for #tinysynth:", e);
   }
 }
 
 /**
- * Финальный фоновый загрузчик бенчмарков в store_3 и store_4
- */
-async function lwsDownloadBenchmarksToIndexedDB(shouldSetSrc = false) {
-  const baseUrl = 'https://bcr.by';
-  const updatePanel = (text) => { if (LWS_UI.informPanel) LWS_UI.informPanel.textContent = text; };
-
-  // Точный список остальных 10 файлов тестов (без ws.mid)
-  const remainingBenchmarkFiles = [
-    "balance.mid", "expression.mid", "modulation.mid", "panpos.mid", "pitchbend.mid",
-    "softpedal.mid", "sostenuto.mid", "sustain.mid", "velocity.mid", "volume.mid"
-  ];
-
-  try {
-    updatePanel("Скачивание калибровочного теста ws.mid...");
-    console.log("[LWS-CLOUD] Скачивание базового ws.mid...");
-
-    // 1. Скачиваем базовый файл
-    const resWs = await fetch(`${baseUrl}ws.mid`);
-    if (!resWs.ok) throw new Error('Не удалось скачать ws.mid');
-    const wsBuffer = await resWs.arrayBuffer();
-
-    // 2. Записываем ws.mid строго на МИДИ-полки (store_3 и store_4)
-    await new Promise((resolve, reject) => {
-      const tx = SoundFontsDB.transaction([LWS_DB.store_3, LWS_DB.store_4], 'readwrite');
-      const catalogStore = tx.objectStore(LWS_DB.store_3); // midi_catalog
-      const filesStore = tx.objectStore(LWS_DB.store_4);   // midi_files
-
-      // Наполняем каталог (store_3) - ключ name
-      catalogStore.put({ name: 'ws.mid', type: 'calibration' });
-      // Наполняем бинарное хранилище (store_4) - ключ id
-      filesStore.put({ id: 'ws.mid', data: wsBuffer });
-
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-
-    console.log("[LWS-CLOUD] Файл ws.mid сохранен в МИДИ-хранилища.");
-
-    // Если это первый запуск и мы только что скачали файл, сразу заполняем src плеера
-    if (shouldSetSrc) {
-      setSynthSource(wsBuffer);
-    }
-
-    // 3. Пакетная загрузка остальных 10 файлов на МИДИ-полки (store_3 и store_4)
-    updatePanel("Загрузка 10 тестовых MIDI-файлов...");
-
-    for (const file of remainingBenchmarkFiles) {
-      try {
-        console.log(`[LWS-CLOUD] Загрузка теста: ${file}...`);
-        const res = await fetch(`${baseUrl}${file}`);
-        if (!res.ok) throw new Error(`Статус ответа сервера: ${res.status}`);
-
-        const buffer = await res.arrayBuffer();
-
-        // Записываем каждый тест строго в МИДИ-хранилища, не трогая SoundFonts
-        await new Promise((resolve, reject) => {
-          const tx = SoundFontsDB.transaction([LWS_DB.store_3, LWS_DB.store_4], 'readwrite');
-
-          tx.objectStore(LWS_DB.store_3).put({ name: file, type: 'benchmark' });
-          tx.objectStore(LWS_DB.store_4).put({ id: file, data: buffer });
-
-          tx.oncomplete = () => resolve();
-          tx.onerror = () => reject(tx.error);
-        });
-
-        console.log(`[LWS-CLOUD] Тест ${file} успешно импортирован в midi_files.`);
-      } catch (e) {
-        console.error(`Ошибка фоновой загрузки файла ${file}:`, e);
-      }
-    }
-
-    updatePanel("Все бенчмарки успешно загружены в базу!");
-    console.log("%c[LWS-CLOUD] Импорт 11 файлов в store_3 и store_4 полностью завершен.", "color: #00ff00; font-weight: bold;");
-
-  } catch (err) {
-    console.error("[LWS-CLOUD] Критическая ошибка скачивания бенчмарков:", err);
-    updatePanel("Сбой загрузки тестов из облака.");
-  }
-}
-
-/**
- * Финальный фоновый загрузчик бенчмарков в store_3 и store_4
- */
-async function lwsDownloadBenchmarksToIndexedDB() {
-  const baseUrl = 'https://adminkov.bcr.by/lws-benchmarks/';
-  const updatePanel = (text) => { if (LWS_UI.informPanel) LWS_UI.informPanel.textContent = text; };
-
-  // Точный список остальных 10 файлов тестов (без ws.mid)
-  const remainingBenchmarkFiles = [
-    "balance.mid",
-    "expression.mid",
-    "modulation.mid",
-    "panpos.mid",
-    "pitchbend.mid",
-    "softpedal.mid",
-    "sostenuto.mid",
-    "sustain.mid",
-    "velocity.mid",
-    "volume.mid"
-  ];
-
-  try {
-    updatePanel("Скачивание калибровочного теста ws.mid...");
-    console.log("[LWS-CLOUD] Скачивание базового ws.mid...");
-
-    // 1. Скачиваем базовый файл
-    const resWs = await fetch(`${baseUrl}ws.mid`);
-    if (!resWs.ok) throw new Error('Не удалось скачать ws.mid');
-    const wsBuffer = await resWs.arrayBuffer();
-
-    // 2. Записываем ws.mid в базу данных
-    await new Promise((resolve, reject) => {
-      const tx = SoundFontsDB.transaction([LWS_DB.store_3, LWS_DB.store_4], 'readwrite');
-
-      const catalogStore = tx.objectStore(LWS_DB.store_3);
-      const filesStore = tx.objectStore(LWS_DB.store_4);
-
-      // Наполняем каталог (store_3) - ключ name
-      catalogStore.put({ name: 'ws.mid', type: 'calibration' });
-      // Наполняем бинарное хранилище (store_4) - ключ id
-      filesStore.put({ id: 'ws.mid', data: wsBuffer });
-
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-
-    console.log("[LWS-CLOUD] Файл ws.mid сохранен в МИДИ-хранилища.");
-
-    // 3. Пакетная загрузка остальных 10 файлов из точного списка
-    updatePanel("Загрузка 10 тестовых MIDI-файлов...");
-
-    for (const file of remainingBenchmarkFiles) {
-      try {
-        console.log(`[LWS-CLOUD] Загрузка теста: ${file}...`);
-        const res = await fetch(`${baseUrl}${file}`);
-        if (!res.ok) throw new Error(`Статус ответа сервера: ${res.status}`);
-
-        const buffer = await res.arrayBuffer();
-
-        // Записываем каждый тест в store_3 и store_4
-        await new Promise((resolve, reject) => {
-          const tx = SoundFontsDB.transaction([LWS_DB.store_3, LWS_DB.store_4], 'readwrite');
-
-          // Сохраняем оригинальное имя файла в базу
-          tx.objectStore(LWS_DB.store_3).put({ name: file, type: 'benchmark' });
-          tx.objectStore(LWS_DB.store_4).put({ id: file, data: buffer });
-
-          tx.oncomplete = () => resolve();
-          tx.onerror = () => reject(tx.error);
-        });
-
-        console.log(`[LWS-CLOUD] Тест ${file} успешно импортирован.`);
-      } catch (e) {
-        console.error(`Ошибка фоновой загрузки файла ${file}:`, e);
-      }
-    }
-
-    updatePanel("Все бенчмарки успешно загружены в базу!");
-    console.log("%c[LWS-CLOUD] Импорт 11 файлов в store_3 и store_4 полностью завершен.", "color: #00ff00; font-weight: bold;");
-
-  } catch (err) {
-    console.error("[LWS-CLOUD] Критическая ошибка скачивания бенчмарков:", err);
-    updatePanel("Сбой загрузки тестов из облака.");
-  }
-}
-
-/**
- * Подготовка массива объектов{channel, bank, instr}
- * Для sf2Parser (soundFont2.js)
+ * Scans all MIDI tracks in GS or XG mode and builds a list of required channel,
+ * bank, and preset combinations for smart SoundFont preloading.
  *
- * @return {[type]} [description]
+ * @since 1.0.0
+ * @return {Array<Object>|undefined} Array of objects containing {channel, bank, preset}, or undefined in GM mode.
  */
 function createArrBankPreset(){
 
@@ -1227,38 +1140,40 @@ function createArrBankPreset(){
 }
 
 /**
- * Функция-мост для умной предзагрузки инструментов в память.
- * Передает массив arrBanksInstr в парсер soundFont2.js
+ * Unloads unused SoundFont samples from RAM and preloads only the instruments
+ * required by the active MIDI file.
  *
- * @param  {[type]} arrBanksInstr [description]
- * @return {[type]}               [description]
+ * @since 1.0.0
+ * @async
+ * @param {Array<Object>} arrBanksInstr List of active channel, bank, and preset mappings.
+ * @return {Promise<void>}
  */
 async function applySmartPreload(arrBanksInstr) {
-  // Проверяем, загружен ли вообще SoundFont и создан ли его объект
+  // We check whether a SoundFont has been loaded at all and whether its object has been created.
   if (!soundFont) {
     console.warn("LiteWebSynth: Объект SoundFont2 еще не инициализирован.");
     return;
   }
 
-  // 1. Показываем визуальный индикатор загрузки на панели, если нужно
+  // 1. Display a visual loading indicator on the panel, if needed
   const informPanel = document.getElementById("inform_panel");
   if (informPanel) informPanel.innerHTML = "Smart loading instruments...";
 
   try {
-    // 2. Полностью выгружаем старые ненужные сэмплы, освобождая ОЗУ
+    // 2. Fully unload old, unnecessary samples to free up RAM
     soundFont.unloadAllSamples();
 
-    // 3. Форматируем ваш массив под имена свойств, которые ожидает парсер
-    // (Поскольку у вас свойства называются bank и instr, а в парсере мы написали bank и instr,
-    //  просто маппим их для надежности)
+    // 3. We are formatting the array to match the property names expected by the parser.
+    // (Since the properties are called bank and instr, and in the parser we wrote bank and instr,
+    //  we’re just mapping them for reliability)
     const formattedActiveList = arrBanksInstr.map(item => ({
       channel: item.channel,
       bank: item.bank,
       instr: item.preset
     }));
 
-    // 4. Передаем массив в созданный нами метод внутри soundFont2.js
-    // Вызов await заставит JavaScript дождаться полной загрузки сэмплов с диска
+    // 4. We pass the array to the method created within soundFont2.js
+    // The `await` call will cause JavaScript to wait until the samples have fully loaded from the disk.
     await soundFont.preloadActiveInstruments(formattedActiveList);
 
   } catch (error) {
@@ -1266,11 +1181,14 @@ async function applySmartPreload(arrBanksInstr) {
     if (informPanel) informPanel.innerHTML = "Preload error!";
   }
 }
+
 /**
- * Подчиненная для loadMidi(files).
- *
- * @param  {ArrayBuffer} arrBuffer [description]
- */
+* Loads a binary MIDI buffer into the synthesizer engine, resets sequencer state
+* variables, and initializes the multi-track sequencer view.
+* @since 1.0.0
+* @param {ArrayBuffer} arrBuffer Raw binary MIDI file data.
+* @return {void}
+*/
 function loadMidiAdd(arrBuffer){
   synth.loadMIDI(arrBuffer);
   midiFile = new MIDIFile(arrBuffer);
@@ -1292,64 +1210,64 @@ function loadMidiAdd(arrBuffer){
 
   Sequencer();
 }
+
 /**
- * [loadMidi description]
+ * Triggers the hidden file input dialog to load a local .mid file from the user's device.
  *
- * @param  {[type]} files [description]
- * @return {[type]}       [description]
+ * @since 1.0.0
+ * @return {void}
  */
-function loadMidi(files){
-  var reader = new FileReader();
+function loadMidi(){
+  let midiInput = document.getElementById('file_mid');
 
-  reader.onload=function(e){
-    if(synth){
-      document.getElementById("subwin_part2").scrollLeft = 0;
-      document.getElementById("sequencer_subfooter2").scrollLeft = 0;
+  midiInput.click();
 
-      document.getElementById("ptrTime").style.left = "0px";
-      document.getElementById("ptrTimeStave").style.left = "0px";
-      document.getElementById("ptrTimeStave").style.display = "none";
-      document.getElementById("btnsStave").style.display = "none";
+  midiInput.onchange = async (e) => {
+    let fileObject = e.target.files[0];
 
-      document.getElementById("inform_panel").innerHTML = "["+files[0].name + "] file loaded";
-      document.getElementById("sequencerBtn").removeAttribute("disabled");
+    document.getElementById("inform_panel").innerHTML = "["+fileObject.name + "] file loaded";
+    document.getElementById("sequencerBtn").removeAttribute("disabled");
 
-      loadMidiAdd(e.target.result);
+    document.getElementById("file_name_midi").value = fileObject.name;
+    document.getElementById("file_size_midi").value = formatBytes(fileObject.size);
 
-      if("GS" == standMidi || "XG" == standMidi) {
-        arrBanksInstr = createArrBankPreset();
-        applySmartPreload(arrBanksInstr);
+    document.getElementById("subwin_part2").scrollLeft = 0;
+    document.getElementById("sequencer_subfooter2").scrollLeft = 0;
+
+    document.getElementById("ptrTime").style.left = "0px";
+    document.getElementById("ptrTimeStave").style.left = "0px";
+    document.getElementById("ptrTimeStave").style.display = "none";
+    document.getElementById("btnsStave").style.display = "none";
+
+    // If the user closed the window without selecting a file.
+    if (!fileObject) return;
+
+    try {
+      // 5. Read the selected file into an ArrayBuffer.
+      let arrayBuffer = await new Promise((resolve, reject) => {
+        let reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error("Error reading local MIDI file."));
+        reader.readAsArrayBuffer(fileObject);
+      });
+
+      console.log("MIDI file successfully read!", arrayBuffer);
+
+      if(0 !== arrayBuffer.length){
+        loadMidiAdd(arrayBuffer);
       }
+
+    } catch (error) {
+      console.log(error.message);
     }
-  }
-  if(0 !== files.length){
-    reader.readAsArrayBuffer(files[0]);
-
-    document.getElementById("inform_panel").innerHTML = "";
-    document.getElementById("sequencerBtn").setAttribute("disabled", true);
-
-    //loader on
-    let loader5 = document.createElement("div");
-    loader5.className = "loader5";
-    document.getElementById("inform_panel").appendChild(loader5);
-
-    document.getElementById("song_midi").value = "";
-    document.getElementById("tempoBPM").value = "";
-    document.getElementById("tracks_count").value = "";
-    document.getElementById("midi_type").value = "";
-    document.getElementById("ppqn").value = "";
-    document.getElementById("file_name_midi").value = files[0].name;
-    document.getElementById("file_size_midi").value = formatBytes(files[0].size);
-  }else{
-    if (synth) {
-      synth.src = null;
-      document.getElementById("inform_panel").innerHTML = "MIDI file not loaded";
-    }
-  }
+  };
 }
+
 /**
- * Reset all btns
- */
+* Resets the visual pressed state of all sequencer toolbar buttons and clears the stave container.
+* @since 1.0.0
+* @return {void}
+*/
 function resetAllBtns(){
   document.getElementById("btn_verify").style.boxShadow =
   "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
@@ -1362,6 +1280,8 @@ function resetAllBtns(){
   document.getElementById("btn_help").style.boxShadow =
   "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
   document.getElementById("btn_export").style.boxShadow =
+  "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
+  document.getElementById("btn_import").style.boxShadow =
   "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
   document.getElementById("btn_record").style.boxShadow =
   "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
@@ -1385,63 +1305,34 @@ function resetAllBtns(){
   document.getElementById("btnsStave").style.display = "none";
   document.getElementById("ptrTimeStave").style.display = "none";
 }
+
+/**
+ * Handles note events triggered by the on-screen virtual MIDI keyboard.
+ *
+ * @since 1.0.0
+ *
+• @param {Object} e Virtual keyboard change event containing note state and pitch.
+• @return {void}
+*/
 function KeyIn(e){
-  //imgs
-  document.getElementById("canvas_imgs").style.display = "none";
+  audiograph_node_click = "";
+  audioNodesDiagram();
 
   curNote=e.note[1];
+  let keyName = synth.arrNotes[curNote-21];
+  document.getElementById("shotBtn").innerHTML = (keyName) ? keyName :"--";
 
-  let keyNum = synth.arrNotes[curNote-21];
-  document.getElementById("shotBtn").innerHTML= (keyNum) ? keyNum :"--";
-
+  if(e.note[0])
+    synth.send([0x90+curCh,curNote,100]);
+  else
+    synth.send([0x80+curCh,curNote,0]);
   if(curCh==9){
-    prog.value = e.note[1];
-    ProgChange();
-    let prog_num = e.note[1];
-    document.getElementById("prog_num").value = prog_num;
-    let prog_name = synth.getProgNameGM(1,curNote-35);
-    document.getElementById("prog_name").innerHTML = prog_name;
-
-    document.getElementById("head_soundeditorGM").innerHTML = "Timbre Editor of program[" + prog_num + "] " + prog_name;
-
     var w=synth.drummap[curNote-35];
-    if(undefined == w){
-      document.getElementById("prog1").style.visibility = "hidden";
-      document.getElementById("prog2").style.visibility = "hidden";
-      document.getElementById("prog3").style.visibility = "hidden";
-      document.getElementById("prog4").style.visibility = "hidden";
-      document.getElementById("oscs").style.visibility = "hidden";
-      document.getElementById("head_soundeditorGM").innerHTML = "Timbre Editor";
-      return;
-    }
-    document.getElementById("oscs").style.visibility = "visible";
-
     ViewParam(w);
-    EnableRow();
-    audioNodesDiagram();
-  }else{
-    if("GM" == standMidi){
-      tblTimbreGM();
-      audioNodesDiagram();
-    }else{
-      let dataNote = soundFont.getKeyData(curBank, curProg, curNote);
-      if(null == dataNote){
-        document.getElementById("inform_panel").style.color = "red";
-        document.getElementById("inform_panel").innerHTML = "Out of keyRange";
-        return;
-      }
-      let preset = dataNote.preset;
-      let activeZones = synth.getProgNoteSF(curBank, curProg, curNote);
-
-      if(undefined == activeZones) {
-        activeZones = getActiveZones(preset, curNote);
-        synth.setProgNoteSF(curBank, curProg, curNote, activeZones);
-      }
-      tblTimbreSF(activeZones);
-      audioNodesDiagram();
-    }
   }
+
   if(e.note[0]){
+    //noteOn.
     if(ctxRange){
       let lastIndex = arrNotesTrack.length-1;
       let posY = arrNotesTrack[lastIndex-(curNote-21)];
@@ -1450,22 +1341,20 @@ function KeyIn(e){
       ctxRange.strokeRect(2, posY, 40, 10);
       ctxRange.fillRect(2, posY, 40, 10);
     }
-    //noteOn...
-    synth.send([0x90+curCh,curNote,100]);
-    if("btn_record" == pressBtn && "" !== selTrackNum) {
-      arrNotesRecord[curNote] = {"offset":rec_cur_tick, "delta":0, "velocity":100};
-    }
   }else{
-    //noteOff...
+    //noteOff.
     kbd.setNote(0, curNote);
     drawVertKbd();
-    synth.send([0x80+curCh,curNote,0]);
-    if("btn_record" == pressBtn && "" !== selTrackNum) {
-      arrNotesRecord[curNote].delta = rec_cur_tick - arrNotesRecord[curNote].offset;
-      addRecNewNote(curNote);
-    }
   }
 }
+
+/**
+* Serializes the active program's oscillator parameters into the patch text field
+* and updates the Load/Delete patch button states based on localStorage availability.
+* @since 1.0.0
+* @param {Object} pg Synthesizer program or drum map object containing oscillator definitions.
+* @return {void}
+*/
 function ViewDef(pg){
   let str = "";
   let progNum = document.getElementById("prog_num");
@@ -1493,6 +1382,31 @@ function ViewDef(pg){
   }
 }
 
+/**
+* Toggles the visibility of oscillator switch buttons (sw1–sw4) in GS/XG mode
+* based on the number of active instrument zones.
+* @since 1.0.0
+* @param {number} count Number of active SoundFont zones (1 to 4).
+* @return {void}
+*/
+function btns_oscGS_XG(count){
+  for(var i=1;i<=4;++i){
+    if(i <= count){
+      document.getElementById("sw"+i).style.visibility = "visible";
+      document.getElementById("p_sw"+i).style.visibility = "visible";
+    }else{
+      document.getElementById("sw"+i).style.visibility = "hidden";
+      document.getElementById("p_sw"+i).style.visibility = "hidden";
+    }
+  }
+}
+
+/**
+* Enables or disables oscillator parameter rows (1–4) in the GM Timbre Editor
+* and applies color-coding to each oscillator channel.
+* @since 1.0.0
+* @return {void}
+*/
 function EnableRow(){
   var oscs=document.getElementById("oscs").selectedIndex+1;
   var ids=["g","w","v","t","f","a","h","d","s","r","p","q","k"];
@@ -1506,11 +1420,9 @@ function EnableRow(){
     for(var id=0;id<ids.length;++id){
       document.getElementById(ids[id]+i).disabled = (oscs>=i) ?false :true;
       if (oscs>=i) {
-        document.getElementById(ids[id]+i).setAttribute("style","font-weight:bold;text-align: center;");
         document.getElementById("sw"+i).style.visibility="visible";
         document.getElementById("p_sw"+i).style.visibility="visible";
       }else{
-        document.getElementById(ids[id]+i).setAttribute("style","font-weight:bold;background:#cccf;text-align: center;");
         document.getElementById("sw"+i).style.visibility="hidden";
         document.getElementById("p_sw"+i).style.visibility="hidden";
       }
@@ -1531,7 +1443,15 @@ function EnableRow(){
     }
   }
 }
-function tblTimbreGM(){
+
+/**
+* Reads oscillator parameters from the GM Timbre Editor UI, updates the active
+* synthesizer program, triggers a preview note, and refreshes the audio node diagram.
+* @since 1.0.0
+* @async
+* @return {Promise}
+*/
+async function tblTimbreGM(){
   var td_osc_num = document.getElementsByClassName("osc_num");
   var prog;
 
@@ -1582,13 +1502,17 @@ function tblTimbreGM(){
     }, 500);
   }
 
-  document.getElementById("descr_ul").innerHTML = "1. The number of pairs (generator->amplifier) ​​- no more than 4. <br>2. Arranging the sequence of pairs (generator->amplifier) ​​- in a chain - is conveniently carried out by looking at the Graph table.<br>3. Carrying out fine tuning of the sound - it is convenient to carry out by looking at the oscilloscope (modes g1-g4)<br>4. Custom sound settings for the selected instrument - Patch can be saved in LocalStorage";
-  document.getElementById("descr_ul").setAttribute("style", "margin:0;padding:0;color:black;text-align: left;font-family: 'Arial, Helvetica, sans-serif';line-height:1.4;");
-
-  audioNodesProgName().then(result => audioNodesDiagram());
-
-  drawAHDSRcurve(prog.p);
+  document.getElementById("descr_ul").innerHTML = "1. The number of pairs (generator->amplifier) - no more than 4. <br>2. Arranging the sequence of pairs (generator->amplifier) - in a chain - is conveniently carried out by looking at the Graph table.<br>3. Carrying out fine tuning of the sound - it is convenient to carry out by looking at the oscilloscope (modes g1-g4)<br>4. Custom sound settings for the selected instrument - Patch can be saved in LocalStorage";
+  await audioNodesProgName()
+  await audioNodesDiagram();
 }
+
+/**
+* Populates the GM Timbre Editor input fields with parameters from the given program object.
+* @since 1.0.0
+* @param {Object} pg Synthesizer program object containing an array of oscillator parameters (p).
+* @return {void}
+*/
 function ViewParam(pg){
   if(!pg || !pg.p)
     return;
@@ -1628,7 +1552,15 @@ function ViewParam(pg){
   }
   ViewDef(pg);
 }
-function ProgChange(){
+
+/**
+* Updates the UI labels, bank/preset highlights, and synthesizer program state
+* whenever the active MIDI program or drum note changes.
+* @since 1.0.0
+* @async
+* @return {Promise}
+*/
+async function ProgChange(){
   let prog_name = "";
 
   if(9 == curCh){
@@ -1657,38 +1589,45 @@ function ProgChange(){
         return;
       }
     }else{
-      let itemsBanks = document.getElementById("banks").childNodes;
-      itemsBanks.forEach(function(item, index){
-        if(item.innerHTML == curBank){
-          item.style.backgroundColor = "#E3E3E3";
-        }else{
-          item.style.backgroundColor = "white";
-        }
-      });
-
+      let banks = document.getElementById("banks");
+      if(banks){
+        let itemsBanks = banks.childNodes;
+        itemsBanks.forEach(function(item, index){
+          let itm = item.children[0];
+          if(itm.innerHTML == curBank){
+            item.style.backgroundColor = "#C3C3C3";
+          }else{
+            item.style.backgroundColor = "#E3E3E3";
+          }
+        });
+      }
       prog_name = synth.getProgNameSF(curBank, curProg);
       if(prog_name){
         document.getElementById("prog_num").value = curNote;
         document.getElementById("prog_name").innerHTML = prog_name;
-        document.getElementById("head_soundeditorGM").innerHTML = "Timbre Editor of program[" + curNote + "] " + prog_name;
-        document.getElementById("Preset_th1").innerHTML = " Preset "+curProg;
+        document.getElementById("head_soundEditorGSXG").innerHTML = "SoundFonts Editor of program[" + curProg + "] " + prog_name;
+        document.getElementById("Preset_th1").innerHTML = "Preset " + curProg;
+        document.getElementById("informPanelEditor").innerHTML = "";
 
-        let itemsPresets = document.getElementById("presets").childNodes;
-        itemsPresets.forEach(function(item, index){
-          let itm = item.firstChild;
-          let itmIdx = item.lastChild;
-          if(itm.innerHTML == prog_name){
-            item.style.backgroundColor = "#E3E3E3";
-            getInfoPrmSF('presets',prog_name,itmIdx.innerHTML, 'presets');
-            document.getElementById("presets").scrollTop = 14 * index;
-          }else{
-            item.style.backgroundColor = "white";
-          }
-        });
+        await getInfoPrmSF('banks',curBank,'', 'banks');
+
+        let presets = document.getElementById("presets");
+        if(presets){
+          let itemsPresets = document.getElementById("presets").childNodes;
+          itemsPresets.forEach(function(item, index){
+            let itm = item.children[0];
+            let itmIdx = item.children[1];
+            if(itm.innerHTML == prog_name){
+              item.style.backgroundColor = "#C3C3C3";
+              getInfoPrmSF('presets',prog_name,itmIdx.innerHTML, 'presets');
+              document.getElementById("presets").scrollTop = 14 * index;
+            }else{
+              item.style.backgroundColor = "#E3E3E3";
+            }
+          });
+        }
       }else{
-        document.getElementById("prog_num").value = curNote;
-        document.getElementById("prog_name").innerHTML ="undefined";
-        document.getElementById("head_soundeditorGM").innerHTML = "Timbre Editor";
+        console.log("program: "+prog_name+" not found");
         return;
       }
     }
@@ -1705,6 +1644,13 @@ function ProgChange(){
     ViewParam(pg);
   }
 }
+
+/**
+* Sets the synthesizer's audio rendering quality level and refreshes the timbre editor view.
+* @since 1.0.0
+* @param {number} n Quality level index.
+* @return {void}
+*/
 function SetQuality(n){
   var pg;
   synth.quality=n;
@@ -1714,16 +1660,35 @@ function SetQuality(n){
     pg=synth.program[curProg];
   ViewParam(pg);
 }
+
+/**
+* Retrieves the numeric value of an input element by ID, defaulting to 0 if NaN.
+* @since 1.0.0
+* @param {string} id DOM element ID.
+* @return {number} Parsed numeric value or 0.
+*/
 function GetVal(id){
   var s=+document.getElementById(id).value;
   if(isNaN(s))
     s=0;
   return s;
 }
+
+/**
+* Opens the external English HTML documentation for LiteWebSynth in a new browser tab.
+* @since 1.0.0
+* @return {void}
+*/
 function OpenDoc(){
   let urlDoc = LiteWebSynthData.url+'doc/doc_en/litewebsynth_en.html';
   window.open(urlDoc, '_blank');
 }
+
+/**
+* Toggles the visibility of the on-screen virtual MIDI keyboard.
+* @since 1.0.0
+* @return {void}
+*/
 function OpenKbd(){
   var kbd = document.getElementById("kbd");
 
@@ -1733,6 +1698,12 @@ function OpenKbd(){
     kbd.style.display = "none";
   }
 }
+
+/**
+* Saves the API2Convert master API key and GS/XG SoundFont table states to localStorage.
+* @since 1.0.0
+* @return {void}
+*/
 function saveSettings(){
   var masterAPIkey = document.getElementById("masterAPIkey");
   var soundFontsGS = document.querySelector("#tblSoundFontsGS tbody");
@@ -1742,10 +1713,17 @@ function saveSettings(){
 
   if (soundFontsXG) localStorage.setItem("soundFontsXG", soundFontsXG.innerHTML);
 
-  localStorage.setItem("masterAPIkey", masterAPIkey.value);
+  if(masterAPIkey) localStorage.setItem("masterAPIkey", masterAPIkey.value);
 
   checkStandardSF();
 }
+
+/**
+* Toggles the "About" tab in the sequencer panel, displaying third-party library credits.
+* @since 1.0.0
+* @param {string} id Button DOM ID ('btn_about').
+* @return {void}
+*/
 function openAbout(id){
   var stave = document.getElementById("stave");
 
@@ -1781,6 +1759,8 @@ function openAbout(id){
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
     document.getElementById("btn_export").style.boxShadow =
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
+    document.getElementById("btn_import").style.boxShadow =
+    "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
     document.getElementById("btn_record").style.boxShadow =
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
     document.getElementById("btn_report").style.boxShadow =
@@ -1795,46 +1775,63 @@ function openAbout(id){
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
 
     let lbl1 = document.createElement("label");
+    lbl1.setAttribute("style", "font-weight:normal;margin:0;line-height: 16px;");
     lbl1.innerHTML = "The developer of the <a href='https://wordpress.org/plugins/LiteWebSynth/' target='_blank'>LiteWebSynth</a> synthesizer plugin uses third-party modules with his own modifications:";
     stave.appendChild(lbl1);
 
     let lbl2 = document.createElement("label");
+    lbl2.setAttribute("style", "font-weight:normal;margin:0;line-height: 16px;");
     lbl2.innerHTML = "1. Controls on the front panel of the synthesizer <a href='https://g200kg.github.io/webaudio-controls/docs/detailspecs.html' target='_blank'>webaudio-controls</a>"
     stave.appendChild(lbl2);
 
     let lbl3 = document.createElement("label");
+    lbl3.setAttribute("style", "font-weight:normal;margin:0;line-height: 16px;");
     lbl3.innerHTML = "2. Midi synthesizer core with a GM tone map <a href='https://g200kg.github.io/webaudio-tinysynth/soundedit.html' target='_blank'>WebAudio-TinySynth</a>"
     stave.appendChild(lbl3);
 
     let lbl4 = document.createElement("label");
+    lbl4.setAttribute("style", "font-weight:normal;margin:0;line-height: 16px;");
     lbl4.innerHTML = "3. Access to online-convert.com computing resources through their API <a href='https://audio.online-convert.com/' target='_blank'>api2convert.com</a>"
     stave.appendChild(lbl4);
 
     let lbl5 = document.createElement("label");
+    lbl5.setAttribute("style", "font-weight:normal;margin:0;line-height: 16px;");
     lbl5.innerHTML = "4. Software for write midi files <a href='https://github.com/jazz-soft/JZZ-midi-SMF' target='_blank'>JZZ-midi-SMF</a>"
     stave.appendChild(lbl5);
 
     let lbl6 = document.createElement("label");
+    lbl6.setAttribute("style", "font-weight:normal;margin:0;line-height: 16px;");
     lbl6.innerHTML = "5. Software for reading and check MIDI files structure <a href='https://github.com/nfroidure/midifile' target='_blank'>midifile</a>"
     stave.appendChild(lbl6);
 
     let lbl7 = document.createElement("label");
+    lbl7.setAttribute("style", "font-weight:normal;margin:0;line-height: 16px;");
     lbl7.innerHTML = "6. Software for reading and check SoundFonts files structure <a href='https://github.com/Mrtenz/soundfont2' target='_blank'>soundfont2</a>"
     stave.appendChild(lbl7);
 
     let lbl8 = document.createElement("label");
+    lbl8.setAttribute("style", "font-weight:normal;margin:0;line-height: 16px;");
     lbl8.innerHTML = "7. Software for rendering music notation <a href='https://www.vexflow.com' target='_blank'>VexFlow</a>"
     stave.appendChild(lbl8);
 
     let lbl9 = document.createElement("label");
+    lbl9.setAttribute("style", "font-weight:normal;margin:0;line-height: 16px;");
     lbl9.innerHTML = "8. Software for play soundfonts (sf2 files) <a href='https://github.com/felixroos/sfumato' target='_blank'>sfumato</a>"
     stave.appendChild(lbl9);
 
     let lbl10 = document.createElement("label");
+    lbl10.setAttribute("style", "font-weight:normal;margin:0;line-height: 16px;");
     lbl10.innerHTML = "9. You can send comments and suggestions regarding the <a href='https://adminkov.bcr.by/midi/' target='_blank'>LiteWebSynth</a> plugin to the address: klenitskiy.oleg@mail.ru"
     stave.appendChild(lbl10);
   }
 }
+
+/**
+* Toggles the "Examples" tab in the sequencer panel, listing built-in test MIDI files.
+* @since 1.0.0
+* @param {string} id Button DOM ID ('btn_examples').
+* @return {void}
+*/
 function openExamples(id){
   let tbl = document.createElement("table");
   let tr;
@@ -1873,6 +1870,8 @@ function openExamples(id){
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
     document.getElementById("btn_export").style.boxShadow =
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
+    document.getElementById("btn_import").style.boxShadow =
+    "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
     document.getElementById("btn_record").style.boxShadow =
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
     document.getElementById("btn_report").style.boxShadow =
@@ -1900,190 +1899,190 @@ function openExamples(id){
 
     let btn10 = document.createElement("button");
     btn10.id  = "midi_1";
-    btn10.className = "btn_sequencer";
+    btn10.className = "btn_sequencer_examples";
     btn10.setAttribute("style", "height:20px;");
     btn10.innerText = "file.mid";
     tr = document.createElement("tr");
     td = document.createElement("td");
     td.innerHTML = "Balance";
-    td.setAttribute("style", "width:16%;padding-left:5px;");
+    td.setAttribute("style", "width:16%;height:20px;padding-left:5px;");
     tr.appendChild(td);
     td = document.createElement("td");
     td.innerHTML = "Example of using Balance in a MIDI file. Adjusting parameter - Tools button";
     tr.appendChild(td);
     td = document.createElement("td");
-    td.setAttribute("style", "width:10%;text-align:center;");
+    td.setAttribute("style", "width:10%;height:20px;text-align:center;");
     td.appendChild(btn10);
     tr.appendChild(td);
     tbl.appendChild(tr);
 
     let btn5 = document.createElement("button");
     btn5.id  = "midi_2";
-    btn5.className = "btn_sequencer";
+    btn5.className = "btn_sequencer_examples";
     btn5.setAttribute("style", "height:20px;");
     btn5.innerText = "file.mid";
     tr = document.createElement("tr");
     td = document.createElement("td");
     td.innerHTML = "Expression";
-    td.setAttribute("style", "width:16%;padding-left:5px;");
+    td.setAttribute("style", "width:16%;height:20px;padding-left:5px;");
     tr.appendChild(td);
     td = document.createElement("td");
     td.innerHTML = "Example of using Expression in a MIDI file. Adjusting parameter - Tools button";
     tr.appendChild(td);
     td = document.createElement("td");
-    td.setAttribute("style", "width:10%;text-align:center;");
+    td.setAttribute("style", "width:10%;height:20px;text-align:center;");
     td.appendChild(btn5);
     tr.appendChild(td);
     tbl.appendChild(tr);
 
     let btn6 = document.createElement("button");
     btn6.id  = "midi_3";
-    btn6.className = "btn_sequencer";
+    btn6.className = "btn_sequencer_examples";
     btn6.setAttribute("style", "height:20px;");
     btn6.innerText = "file.mid";
     tr = document.createElement("tr");
     td = document.createElement("td");
     td.innerHTML = "Modulation";
-    td.setAttribute("style", "width:16%;padding-left:5px;");
+    td.setAttribute("style", "width:16%;height:20px;padding-left:5px;");
     tr.appendChild(td);
     td = document.createElement("td");
     td.innerHTML = "Example of using Modulation in a MIDI file. Adjusting parameter - Tools button";
     tr.appendChild(td);
     td = document.createElement("td");
-    td.setAttribute("style", "width:10%;text-align:center;");
+    td.setAttribute("style", "width:10%;height:20px;text-align:center;");
     td.appendChild(btn6);
     tr.appendChild(td);
     tbl.appendChild(tr);
 
     let btn4 = document.createElement("button");
     btn4.id  = "midi_4";
-    btn4.className = "btn_sequencer";
+    btn4.className = "btn_sequencer_examples";
     btn4.setAttribute("style", "height:20px;");
     btn4.innerText = "file.mid";
     tr = document.createElement("tr");
     td = document.createElement("td");
     td.innerHTML = "Panpos";
-    td.setAttribute("style", "width:16%;padding-left:5px;");
+    td.setAttribute("style", "width:16%;height:20px;padding-left:5px;");
     tr.appendChild(td);
     td = document.createElement("td");
     td.innerHTML = "Example of using Panpos in a MIDI file. Adjusting parameter - Tools button";
     tr.appendChild(td);
     td = document.createElement("td");
-    td.setAttribute("style", "width:10%;text-align:center;");
+    td.setAttribute("style", "width:10%;height:20px;text-align:center;");
     td.appendChild(btn4);
     tr.appendChild(td);
     tbl.appendChild(tr);
 
     let btn3 = document.createElement("button");
     btn3.id  = "midi_5";
-    btn3.className = "btn_sequencer";
+    btn3.className = "btn_sequencer_examples";
     btn3.setAttribute("style", "height:20px;");
     btn3.innerText = "file.mid";
     tr = document.createElement("tr");
     td = document.createElement("td");
     td.innerHTML = "PitchBend";
-    td.setAttribute("style", "width:16%;padding-left:5px;");
+    td.setAttribute("style", "width:16%;height:20px;padding-left:5px;");
     tr.appendChild(td);
     td = document.createElement("td");
     td.innerHTML = "Example of using PitchBend in a MIDI file. Adjusting parameter - Tools button";
     tr.appendChild(td);
     td = document.createElement("td");
-    td.setAttribute("style", "width:10%;text-align:center;");
+    td.setAttribute("style", "width:10%;height:20px;text-align:center;");
     td.appendChild(btn3);
     tr.appendChild(td);
     tbl.appendChild(tr);
 
     let btn7 = document.createElement("button");
     btn7.id  = "midi_6";
-    btn7.className = "btn_sequencer";
+    btn7.className = "btn_sequencer_examples";
     btn7.setAttribute("style", "height:20px;");
     btn7.innerText = "file.mid";
     tr = document.createElement("tr");
     td = document.createElement("td");
     td.innerHTML = "SoftPedal";
-    td.setAttribute("style", "width:16%;padding-left:5px;");
+    td.setAttribute("style", "width:16%;height:20px;padding-left:5px;");
     tr.appendChild(td);
     td = document.createElement("td");
     td.innerHTML = "Example of using SoftPedal in a MIDI file. Adjusting parameter - Tools button";
     tr.appendChild(td);
     td = document.createElement("td");
-    td.setAttribute("style", "width:10%;text-align:center;");
+    td.setAttribute("style", "width:10%;height:20px;text-align:center;");
     td.appendChild(btn7);
     tr.appendChild(td);
     tbl.appendChild(tr);
 
     let btn8 = document.createElement("button");
     btn8.id  = "midi_7";
-    btn8.className = "btn_sequencer";
+    btn8.className = "btn_sequencer_examples";
     btn8.setAttribute("style", "height:20px;");
     btn8.innerText = "file.mid";
     tr = document.createElement("tr");
     td = document.createElement("td");
     td.innerHTML = "Sostenuto";
-    td.setAttribute("style", "width:16%;padding-left:5px;");
+    td.setAttribute("style", "width:16%;height:20px;padding-left:5px;");
     tr.appendChild(td);
     td = document.createElement("td");
     td.innerHTML = "Example of using Sostenuto in a MIDI file. Adjusting parameter - Tools button";
     tr.appendChild(td);
     td = document.createElement("td");
-    td.setAttribute("style", "width:10%;text-align:center;");
+    td.setAttribute("style", "width:10%;height:20px;text-align:center;");
     td.appendChild(btn8);
     tr.appendChild(td);
     tbl.appendChild(tr);
 
     let btn9 = document.createElement("button");
     btn9.id  = "midi_8";
-    btn9.className = "btn_sequencer";
+    btn9.className = "btn_sequencer_examples";
     btn9.setAttribute("style", "height:20px;");
     btn9.innerText = "file.mid";
     tr = document.createElement("tr");
     td = document.createElement("td");
     td.innerHTML = "Sustain";
-    td.setAttribute("style", "width:16%;padding-left:5px;");
+    td.setAttribute("style", "width:16%;height:20px;padding-left:5px;");
     tr.appendChild(td);
     td = document.createElement("td");
     td.innerHTML = "Example of using Sustain in a MIDI file. Adjusting parameter - Tools button";
     tr.appendChild(td);
     td = document.createElement("td");
-    td.setAttribute("style", "width:10%;text-align:center;");
+    td.setAttribute("style", "width:10%;height:20px;text-align:center;");
     td.appendChild(btn9);
     tr.appendChild(td);
     tbl.appendChild(tr);
 
     let btn1 = document.createElement("button");
     btn1.id  = "midi_9";
-    btn1.className = "btn_sequencer";
+    btn1.className = "btn_sequencer_examples";
     btn1.setAttribute("style", "height:20px;");
     btn1.innerText = "file.mid";
     tr = document.createElement("tr");
     td = document.createElement("td");
     td.innerHTML = "Velocity";
-    td.setAttribute("style", "width:16%;padding-left:5px;");
+    td.setAttribute("style", "width:16%;height:20px;padding-left:5px;");
     tr.appendChild(td);
     td = document.createElement("td");
     td.innerHTML = "Example of using Velocity in a MIDI file. Adjusting parameter - Tools button";
     tr.appendChild(td);
     td = document.createElement("td");
-    td.setAttribute("style", "width:10%;text-align:center;");
+    td.setAttribute("style", "width:10%;height:20px;text-align:center;");
     td.appendChild(btn1);
     tr.appendChild(td);
     tbl.appendChild(tr);
 
     let btn2 = document.createElement("button");
     btn2.id  = "midi_10";
-    btn2.className = "btn_sequencer";
+    btn2.className = "btn_sequencer_examples";
     btn2.setAttribute("style", "height:20px;");
     btn2.innerText = "file.mid";
     tr = document.createElement("tr");
     td = document.createElement("td");
     td.innerHTML = "Volume";
-    td.setAttribute("style", "width:16%;padding-left:5px;");
+    td.setAttribute("style", "width:16%;height:20px;padding-left:5px;");
     tr.appendChild(td);
     td = document.createElement("td");
     td.innerHTML = "Example of using Volume in a MIDI file. Adjusting parameter - Tools button";
     tr.appendChild(td);
     td = document.createElement("td");
-    td.setAttribute("style", "width:10%;text-align:center;");
+    td.setAttribute("style", "width:10%;height:20px;text-align:center;");
     td.appendChild(btn2);
     tr.appendChild(td);
     tbl.appendChild(tr);
@@ -2092,44 +2091,74 @@ function openExamples(id){
   }
   initMidiTestsInterface();
 }
+
+/**
+* Retrieves benchmark MIDI test files from IndexedDB, sorts them alphabetically,
+* and binds click handlers to the example table buttons.
+* @since 1.1.1
+* @async
+* @return {Promise}
+*/
 async function initMidiTestsInterface() {
-    try {
-      // 1. Получаем список тестов из базы данных
-      const tests = await window.getMidiTestsList();
-      // 2. Сортируем их по алфавиту
-      tests.sort((a, b) => a.fileName.localeCompare(b.fileName));
+  try {
+    // 1. Retrieve the list of tests from the database (read the updated structure).
+    const tests = await window.getMidiTestsList();
 
-      // 3. Раскладываем данные по кнопкам с ID: midi_1, midi_2 ... midi_10
-      tests.forEach((test, index) => {
-        const btnId = `midi_${index + 1}`; // Формируем ID: midi_1, midi_2...
-        const btn = document.getElementById(btnId);
+    // 2. We sort them alphabetically, using the new 'name' property instead of 'fileName'
+    tests.sort((a, b) => {
+        const nameA = String(a && a.name ? a.name : '');
+        const nameB = String(b && b.name ? b.name : '');
+        return nameA.localeCompare(nameB);
+    });
 
-        if (btn) {
-          btn.onclick = async () => {
-            // Выводим имя в текстовое поле
-            document.getElementById("file_name_midi").value = test.fileName;
+    // 3. We map the data to the buttons with the IDs: midi_1, midi_2 ... midi_11
+    tests.forEach((test, index) => {
+      const btnId = `midi_${index + 1}`; // Generating ID: midi_1, midi_2...
+      const btn = document.getElementById(btnId);
 
-            // Выводим размер с помощью вашей функции formatBytes
-            document.getElementById("file_size_midi").value = formatBytes(test.byteLength);
+      if (btn) {
+        btn.onclick = async () => {
+          // Display the name in a text field (using the new 'name' property).
+          document.getElementById("file_name_midi").value = test.name;
 
-            try {
-              // Загружаем бинарный файл и передаем в плеер
-              const buffer = await getMidiTest(test.fileName);
-              loadMidiAdd(buffer);
-              openExamples("btn_examples");
-              console.log(`Тест ${test.fileName} успешно запущен.`);
-            } catch (err) {
-              console.error("Ошибка при воспроизведении теста:", err);
-            }
-          };
-        }
-      });
+          // Calculating the size: check the `byteLength` of an `ArrayBuffer` or the size of a `Blob`.
+          let sizeInBytes = 0;
+          if (test.byteLength !== undefined) {
+              sizeInBytes = test.byteLength;
+          } else if (test.fileData && test.fileData.byteLength !== undefined) {
+              sizeInBytes = test.fileData.byteLength;
+          } else if (test.fileData && test.fileData.size !== undefined) {
+              sizeInBytes = test.fileData.size;
+          }
 
-      console.log("Интерфейс миди-тестов успешно привязан к кнопкам midi_1 - midi_10.");
-    } catch (error) {
-      console.error("Ошибка инициализации интерфейса тестов:", error);
-    }
+          // We display the size using your `formatBytes` function.
+          document.getElementById("file_size_midi").value = formatBytes(sizeInBytes);
+
+          try {
+            // We load the binary file, passing the current 'name' property to getMidiTest.
+            const buffer = await getMidiTest(test.name);
+            loadMidiAdd(buffer);
+            openExamples("btn_examples");
+            console.log(`Test ${test.name} successfully start.`);
+          } catch (err) {
+            console.error("Error while playing back the test:", err);
+          }
+        };
+      }
+    });
+
+    console.log(`The MIDI test interface has been successfully linked to the buttons. Total tests linked: ${tests.length} pcs.`);
+  } catch (error) {
+    console.error("Error initializing the test interface:", error);
+  }
 }
+
+/**
+* Toggles the "Rules" tab and fetches visual notation rule comparison images via AJAX.
+* @since 1.0.0
+* @param {string} id Button DOM ID ('btn_rules').
+* @return {void}
+*/
 function openRules(id){
   var stave = document.getElementById("stave");
 
@@ -2152,7 +2181,7 @@ function openRules(id){
     document.getElementById("btn_rules").style.boxShadow =
     "inset -2px -2px 3px rgba(200, 200, 200, .6),inset 2px 2px 3px rgba(0, 0, 0, .6)";
     if(id) pressBtn = id;
-    //Reset other btns
+    //Reset other btns.
     document.getElementById("btn_verify").style.boxShadow =
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
     document.getElementById("btn_trackInfo").style.boxShadow =
@@ -2164,6 +2193,8 @@ function openRules(id){
     document.getElementById("btn_help").style.boxShadow =
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
     document.getElementById("btn_export").style.boxShadow =
+    "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
+    document.getElementById("btn_import").style.boxShadow =
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
     document.getElementById("btn_record").style.boxShadow =
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
@@ -2228,9 +2259,15 @@ function openRules(id){
       console.log(this.responseText);
       return "";
     };
-
   }
 }
+
+/**
+* Toggles the "Errors" tab to display MIDI structure and VexFlow notation validation errors.
+* @since 1.0.0
+* @param {string} id Button DOM ID ('btn_errors').
+* @return {void}
+*/
 function openErrors(id){
   var stave = document.getElementById("stave");
 
@@ -2266,6 +2303,8 @@ function openErrors(id){
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
     document.getElementById("btn_export").style.boxShadow =
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
+    document.getElementById("btn_import").style.boxShadow =
+    "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
     document.getElementById("btn_record").style.boxShadow =
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
     document.getElementById("btn_report").style.boxShadow =
@@ -2291,16 +2330,16 @@ function openErrors(id){
       drawBadNotes();
       if("" !== stave.innerHTML) {
         stave.className = "staveErrors";
-        console.log("*******************");
       }
     }
   }
 }
+
 /**
- * Array arrBadNotes = score.badNotes(); from VexFlow.
- *
- * @return {[type]} [description]
- */
+* Renders the list of MIDI track errors and measure-specific bad notes into the stave area.
+* @since 1.0.0
+* @return {void}
+*/
 function drawBadNotes(){
   let strHead = document.createElement("p");
   strHead.innerHTML = "MIDI Stave errors:";
@@ -2325,9 +2364,9 @@ function drawBadNotes(){
     let uniqueBadNotes = [...new Set(arrBadNotes)];
     uniqueBadNotes.forEach(function(item, index){
       let str = document.createElement("div");
-      str.setAttribute("style", "display:flex;font-size:13px;color:black;width:100%;");
+      str.setAttribute("style", "display:flex;font-size:13px;color:black;width:100%;height:auto;");
       let p1 = document.createElement("p");
-      p1.setAttribute("style", "width:100px;margin:0;");
+      p1.setAttribute("style", "width:100px;height:16px;margin:0;");
       let p2 = document.createElement("p");
       p2.setAttribute("style", "width:630px;margin:0;");
 
@@ -2340,10 +2379,14 @@ function drawBadNotes(){
     });
   }
 }
+
 /**
- * Get names of soundFontsXG from server
+ * Fetches the directory listing of available remote SoundFonts from the WordPress server.
  *
- * @return {[type]} [description]
+ * @since 1.0.0
+ * @async
+ * @param {string} standard MIDI synthesis standard ('GS' or 'XG').
+ * @return {Promise<void>}
  */
 async function getSoundFontsDirList(standard){
   var formData = new FormData();
@@ -2361,6 +2404,13 @@ async function getSoundFontsDirList(standard){
   //Create tbl Sound Fonts GS, XG
   tblSoundFonts(JSON.parse(textResponse.data), standard);
 }
+
+/**
+* Formats a byte count into a human-readable string (B, KB, MB, or GB).
+* @since 1.0.0
+* @param {number} bytes File size in bytes.
+* @return {string} Formatted size string (e.g., '1.45 MB').
+*/
 function formatBytes(bytes){
   if (bytes === 0) return '0 Bytes';
 
@@ -2370,11 +2420,15 @@ function formatBytes(bytes){
 
   return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
 }
+
 /**
- * Helper function for the Settings section
- * @param  {[type]} standard [description]
- * @param  {[type]} index    [description]
- * @return {[type]}          [description]
+ * Selects a SoundFont radio button row in the Settings table and updates its checked attribute.
+ *
+ * @since 1.0.0
+ *
+ * @param {string} standard MIDI standard ('GS' or 'XG').
+ * @param {number} index    Row index within the table.
+ * @return {void}
  */
 function selRowTbl(standard,index){
   document.getElementById(standard + index).click();
@@ -2389,11 +2443,16 @@ function selRowTbl(standard,index){
     }
   });
 }
+
 /**
- * Helper function for the Settings section
- * @param  {[type]} standard [description]
- * @param  {[type]} index    [description]
- * @return {[type]}          [description]
+ * Removes a SoundFont row from the Settings table and deletes the file from IndexedDB
+ * if it is stored locally.
+ *
+ * @since 1.0.0
+ *
+ * @param {string} standard MIDI standard ('GS' or 'XG').
+ * @param {number} index    Row index to delete.
+ * @return {void}
  */
 function delRowTbl(standard,index){
   let idDel = standard + index;
@@ -2420,11 +2479,15 @@ function delRowTbl(standard,index){
     }
   });
 }
+
 /**
- * Create table SoundFontsGS, SoundFontsXG in settings
+ * Renders the SoundFonts management table inside the Settings panel for a given standard.
  *
- * @param  {[type]} result [description]
- * @return {[type]}        [description]
+ * @since 1.0.0
+ *
+ * @param {Object} result   Dictionary of remote SoundFont metadata objects.
+ * @param {string} standard MIDI synthesis standard ('GS' or 'XG').
+ * @return {void}
  */
 function tblSoundFonts(result,standard){
   let stave = document.getElementById("stave");
@@ -2476,13 +2539,13 @@ function tblSoundFonts(result,standard){
     if("XG" == standard){
       input.setAttribute("onclick", `selRowTbl('XG',${index});`);
     }
-    td.setAttribute("style", "padding:0;");
+    td.setAttribute("style", "padding:0;border: 1px solid black;");
     td.setAttribute("width", "5%");
     td.appendChild(input);
     tr.appendChild(td);
 
     td  = document.createElement("td");
-    td.setAttribute("style", "cursor:pointer;");
+    td.setAttribute("style", "cursor:pointer;border: 1px solid black");
 
     if("GS" == standard){
       td.setAttribute("onclick", `selRowTbl('GS',${index});`);
@@ -2508,7 +2571,7 @@ function tblSoundFonts(result,standard){
     td  = document.createElement("td");
     input = document.createElement("input");
     input.value = "x";
-    input.setAttribute("style", "padding:0;width:20px;background:white;color:black;");
+    input.setAttribute("style", "padding:0;margin:0;width:20px;background:white;color:black;");
     input.type = "button";
     input.id = "btn"+standard+index;
     input.title = "del row";
@@ -2583,11 +2646,15 @@ function tblSoundFonts(result,standard){
     if(undefined !== loader2[0]) stave.removeChild(loader2[0]);
   }
 }
+
 /**
- * Clear localStorage, SoundFontsDB
+ * Clears the SoundFont table for a specific standard, deletes matching records
+ * from IndexedDB, and removes cached table HTML from localStorage.
  *
- * @param  {[type]} standard [description]
- * @return {[type]}          [description]
+ * @since 1.0.0
+ *
+ * @param {string} standard The MIDI standard to clear ('GS' or 'XG').
+ * @return {void}
  */
 function clearTblSoundFonts(standard) {
   if (standard !== 'GS' && standard !== 'XG') return;
@@ -2598,64 +2665,66 @@ function clearTblSoundFonts(standard) {
 
   if (!tbody) return;
 
-  // --- ШАГ 1: Собираем имена файлов из радиокнопок таблицы перед очисткой ---
+  // --- STEP 1: Collect file names from table radio buttons before clearing UI ---
   const fileNamesToDelete = Array.from(tbody.querySelectorAll('input[type="radio"]'))
       .map(input => {
           const value = input.value || '';
-          // Сначала берем текст до '|', а затем убираем пробелы через .trim()
           return value.split('|')[0].trim();
       })
       .filter(name => name.length > 0);
 
-  // Добавим лог для проверки — вы увидите в консоли, какие имена зацепились
-  console.log("Файлы, подготовленные к удалению:", fileNamesToDelete);
+  console.log(`[LWS-DB] Files prepared for deletion for standard ${standard}:`, fileNamesToDelete);
 
-  // --- ШАГ 2: Удаление из IndexedDB через безопасный перебор курсором ---
-  const transaction = SoundFontsDB.transaction(['catalog', 'files'], 'readwrite');
-  const catalogStore = transaction.objectStore('catalog');
-  const filesStore = transaction.objectStore('files');
+  if (fileNamesToDelete.length === 0) {
+    // If table is already empty, just clean up UI and localStorage just in case
+    localStorage.removeItem(storageKey);
+    tbody.innerHTML = '';
+    return;
+  }
 
-  const request = catalogStore.openCursor();
+  // --- STEP 2: Monolithic deletion from IndexedDB using a fast cursor ---
+  // FIXED: Open transaction only for the new single 'sf2_files' store
+  const transaction = SoundFontsDB.transaction([LWS_DB.store_sf2], 'readwrite');
+  const sf2Store = transaction.objectStore(LWS_DB.store_sf2);
+
+  const request = sf2Store.openCursor();
 
   request.onsuccess = function(event) {
     const cursor = event.target.result;
     if (cursor) {
       const record = cursor.value;
 
-      // Если имя файла из базы есть в нашем списке на удаление
+      // FIXED: If the file name from the monolithic record matches our deletion list, delete it
       if (fileNamesToDelete.includes(record.name)) {
-
-        // 1. Удаляем тяжелый бинарник из files по id записи
-        if (record.id) {
-          filesStore.delete(record.id);
-        }
-
-        // 2. Удаляем метаданные из catalog
         cursor.delete();
+        console.log(`[LWS-DB] Deleted file from store: ${record.name}`);
       }
 
-      cursor.continue(); // Переходим к следующей записи
+      cursor.continue(); // Move to the next record
     }
   };
 
   transaction.oncomplete = function() {
-    // --- ШАГ 3: Очищаем UI и localStorage только после успеха в БД ---
+    // --- STEP 3: Clean up UI and localStorage only after successful DB transaction ---
     localStorage.removeItem(storageKey);
     tbody.innerHTML = '';
 
-    console.log(`[Успех] Стандарт ${standard} очищен. Удалено файлов:`, fileNamesToDelete);
-    console.log(`11 тест-МИДИ файлов на полках остались в полной сохранности.`);
+    console.log(`[LWS-SUCCESS] Standard ${standard} cleared successfully. Deleted files count: ${fileNamesToDelete.length}`);
+    console.log(`[LWS-INFO] 11 test MIDI files remain completely untouched and safe.`);
   };
 
   transaction.onerror = function(e) {
-    console.error("Ошибка транзакции при очистке SoundFonts:", e.target.error);
+    console.error(`[LWS-DB] Transaction error during SoundFonts cleanup:`, e.target.error);
   };
 }
 
 /**
- * Load private SoundFonts (GS or XG standard)
- * @param  {[type]} standard GS or XG
- * @return {[type]}          [description]
+ * Opens a native file picker dialog allowing the user to upload local .sf2 files.
+ *
+ * @since 1.0.0
+ *
+ * @param {string} standard Target MIDI standard ('GS' or 'XG').
+ * @return {void}
  */
 function loadPrivateSoundFonts(standard){
   let inputSoundFont = document.createElement("input");
@@ -2668,11 +2737,16 @@ function loadPrivateSoundFonts(standard){
 
   inputSoundFont.click();
 }
+
 /**
- * Load list of SoundFont private ans add to prev list
+ * Saves user-selected local .sf2 files into IndexedDB and appends their rows
+ * to the corresponding SoundFonts table in the UI.
  *
- * @param  {[type]} input [description]
- * @return {[type]}       [description]
+ * @since 1.0.0
+ * @async
+ * @param {HTMLInputElement} inputFile File input element containing selected .sf2 files.
+ * @param {string}           standard  Target MIDI standard ('GS' or 'XG').
+ * @return {Promise<void>}
  */
 async function showFile(inputFile, standard) {
   const files = inputFile.files;
@@ -2695,35 +2769,33 @@ async function showFile(inputFile, standard) {
     document.getElementById("stave").appendChild(loader);
   }
 
-  if (!tbodySF) return console.error(`Таблица для стандарта ${standard} не найдена.`);
+  if (!tbodySF) return console.error(`Table for standard ${standard} not found.`);
 
-  // Фиксируем начальное количество строк в таблице
+  // We record the initial number of rows in the table.
   const count = tbodySF.childNodes.length;
 
-  // Запускаем последовательный цикл вместо разрушительного forEach
+  // Implementing a sequential loop instead of a destructive `forEach`.
   for (let index = 0; index < files.length; index++) {
     const file = files[index];
     const fileBlob = new Blob([file], { type: "application/x-soundfont" });
-    // === БЕЗОПАСНОЕ СОХРАНЕНИЕ В ИНДЕКСИРОВАННУЮ БД ===
+    // === SECURE SAVING TO AN INDEXED DATABASE ===
     try {
-      // fileObject сам по себе является Blob. Передаем его напрямую!
-      // ОЗУ теперь полностью в безопасности. Наша обновленная addSoundFontToDB честно дождется записи.
+      // A `fileObject` is itself a `Blob`. We pass it directly.
       await addSoundFontToDB(file.name, fileBlob);
     } catch (dbError) {
-      console.error(`Ошибка сохранения файла ${file.name} в БД:`, dbError);
+      console.error(`Error saving file ${file.name} to DB:`, dbError);
     }
 
-    // === ОБРАБОТКА ДАТЫ МОДИФИКАЦИИ ===
-    // Используем современный file.lastModified вместо устаревшего file.lastModifiedDate
+    // === PROCESSING MODIFICATION DATE ===
     const lastModDate = new Date(file.lastModified);
     const options = { year: 'numeric', month: 'short', day: 'numeric' };
     const formattedDateWithOptions = lastModDate.toLocaleDateString('en-US', options);
 
-    // === ГЕНЕРАЦИЯ ИНТЕРФЕЙСА (ВАШ ОРИГИНАЛЬНЫЙ UI ФУНКЦИОНАЛ) ===
+    // === INTERFACE GENERATION (YOUR ORIGINAL UI FUNCTIONALITY) ===
     const currentIndex = parseInt(count + index);
     const tr = document.createElement("tr");
 
-    // 1. Ячейка с Радио-кнопкой
+    // 1. Radio Button Cell.
     let td = document.createElement("td");
     td.setAttribute("style", "padding:0;");
     td.setAttribute("width", "5%");
@@ -2739,7 +2811,7 @@ async function showFile(inputFile, standard) {
     td.appendChild(input);
     tr.appendChild(td);
 
-    // 2. Ячейка с Именем файла
+    // 2. Cell containing the file name.
     td = document.createElement("td");
     td.setAttribute("style", "cursor:pointer;");
     td.setAttribute("onclick", `selRowTbl('${standard}', ${currentIndex});`);
@@ -2747,26 +2819,26 @@ async function showFile(inputFile, standard) {
     td.setAttribute("width", "35%");
     tr.appendChild(td);
 
-    // 3. Ячейка с Размером файла
+    // 3. Cell with File Size.
     td = document.createElement("td");
     td.innerHTML = formatBytes(file.size);
     td.setAttribute("width", "19%");
     tr.appendChild(td);
 
-    // 4. Ячейка с Датой
+    // 4. Date Cell.
     td = document.createElement("td");
     td.innerHTML = formattedDateWithOptions;
     td.setAttribute("width", "19%");
     tr.appendChild(td);
 
-    // 5. Ячейка с Кнопкой Удаления строки
+    // 5. Cell with a Row-Delete Button.
     td = document.createElement("td");
     td.setAttribute("width", "5%");
     td.setAttribute("style", "padding:0;");
 
     let btnDel = document.createElement("input");
     btnDel.value = "x";
-    btnDel.setAttribute("style", "padding: 0;width: 20px;background:white;color: black;");
+    btnDel.setAttribute("style", "padding:0;margin:0;width: 20px;background:white;color: black;");
     btnDel.type = "button";
     btnDel.id = "btn" + standard + currentIndex;
     btnDel.title = "del row";
@@ -2775,17 +2847,17 @@ async function showFile(inputFile, standard) {
     td.appendChild(btnDel);
     tr.appendChild(td);
 
-    // 6. Ячейка со статусом "local"
+    // 6. Cell with "local" status.
     td = document.createElement("td");
     td.innerHTML = "local";
     td.setAttribute("width", "12%");
     td.setAttribute("style", "padding:0;");
     tr.appendChild(td);
 
-    // Добавляем готовую строку в таблицу
+    // Add the prepared row to the table
     tbodySF.appendChild(tr);
 
-    // Даем интерфейсу перерисоваться, чтобы строки добавлялись визуально одна за другой
+    // Allow the interface to redraw so that the rows appear visually one after another.
     await uiRefresh();
   }
   if("GS" == standard){
@@ -2797,6 +2869,13 @@ async function showFile(inputFile, standard) {
     if(undefined !== loader2[0]) stave.removeChild(loader2[0]);
   }
 }
+
+/**
+* Toggles the "Settings" tab containing the API2Convert key input and GS/XG SoundFont tables.
+* @since 1.0.0
+* @param {string} id Button DOM ID ('btn_setting').
+* @return {void}
+*/
 function openSetting(id){
   let stave = document.getElementById("stave");
 
@@ -2851,7 +2930,7 @@ function openSetting(id){
 
     let lblApi = document.createElement("label");
     lblApi.innerHTML = "Master API key: ";
-    lblApi.setAttribute("style", "width:100px;");
+    lblApi.setAttribute("style", "width:100px;font-weight:normal;");
     subDiv1.appendChild(lblApi);
 
     let input1 = document.createElement("input");
@@ -2862,7 +2941,7 @@ function openSetting(id){
 
     let lblDescription = document.createElement("label");
     lblDescription.innerHTML = "Get key and insert it after registering on <a href='https://account.api2convert.com/user/apikeys' target='_blank'>api2convert.com</a> ";
-    lblDescription.setAttribute("style", "width:340px;");
+    lblDescription.setAttribute("style", "width:340px;font-weight:normal;");
     subDiv1.appendChild(lblDescription);
 
     let btn = document.createElement("button");
@@ -2883,7 +2962,7 @@ function openSetting(id){
     subDiv2.setAttribute("style", "display:flex;align-items: center;width:100%;height:100%;");
     stave.appendChild(subDiv2);
 
-    //loader on
+    //loader on.
     let loader = document.createElement("div");
     loader.className = "loader1";
     document.getElementById("stave").appendChild(loader);
@@ -2896,7 +2975,7 @@ function openSetting(id){
       document.querySelector("#tblSoundFontsGS tbody").innerHTML = tbodySoundFontsGS;
     }
 
-    //loader on
+    //loader on.
     loader = document.createElement("div");
     loader.className = "loader2";
     document.getElementById("stave").appendChild(loader);
@@ -2910,7 +2989,16 @@ function openSetting(id){
     }
   }
 }
-function openReport(id){
+
+/**
+* Toggles the "Report" tab and asynchronously generates a detailed track-by-track
+* MIDI event report with a live progress indicator.
+* @since 1.0.0
+* @async
+* @param {string} id Button DOM ID ('btn_report').
+* @return {Promise}
+*/
+async function openReport(id){
   let tbl; document.createElement("table");
   let tr;
   let th;
@@ -2946,6 +3034,8 @@ function openReport(id){
     document.getElementById("btn_help").style.boxShadow =
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
     document.getElementById("btn_export").style.boxShadow =
+    "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
+    document.getElementById("btn_import").style.boxShadow =
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
     document.getElementById("btn_record").style.boxShadow =
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
@@ -3028,7 +3118,7 @@ function openReport(id){
     tbl.appendChild(tr);
     stave.appendChild(tbl);
 
-    // progressReport on
+    // progressReport on.
     let progressReport = document.createElement("div");
     progressReport.className = "progress_main";
     progressReport.id = "progress_main";
@@ -3047,41 +3137,43 @@ function openReport(id){
     progressReport.appendChild(subSpan1);
 
     let subSpan2 = document.createElement("span");
-    subSpan2.id = "process";
+    subSpan2.id = "process_report";
     subSpan2.innerHTML = "wait...";
     subSpan1.appendChild(subSpan2);
 
     let subSpan3 = document.createElement("span");
-    subSpan3.id = "process_add";
+    subSpan3.id = "process_report_add";
     subSpan3.innerHTML = "item of items";
     subSpan1.appendChild(subSpan3);
 
     document.getElementById("sequencer_subfooter2").appendChild(progressReport);
 
     let trks = document.getElementById("tracks_count").value;
-    let smf  = createFileMidi();
+    let smf  = await createFileMidi();
     let pause1;
     let pause2;
 
     function sleep1(ms, i, tracksCount, itemsCount) {
-      document.getElementById("process").innerHTML = "Track:<br>" +i+" of "+tracksCount;
+      document.getElementById("process_report").innerHTML = "Track:<br>" +i+" of "+tracksCount;
 
       let option1 = document.createElement("option");
       option1.id = "trkCount"+i;
       option1.value = i;
       option1.innerHTML = i;
+      option1.setAttribute("style", "height:18px;font-weight:normal;font-size:14px;");
       document.getElementById("selTrack").appendChild(option1);
 
       let option2 = document.createElement("option");
       option2.id = "itemsCount"+i;
       option2.value = i;
+      option2.setAttribute("style", "height:18px;font-weight:normal;font-size:14px;");
       option2.innerHTML = itemsCount;
       document.getElementById("selLength").appendChild(option2);
 
       return new Promise(resolve => pause1 = setTimeout(resolve, ms));
     }
     function sleep2(ms, i, itemsCount) {
-      document.getElementById("process_add").innerHTML = i+" of "+itemsCount;
+      document.getElementById("process_report_add").innerHTML = i+" of "+itemsCount;
 
       return new Promise(resolve => pause2 = setTimeout(resolve, ms));
     }
@@ -3143,6 +3235,12 @@ function openReport(id){
     reportMidi();
   }
 }
+
+/**
+* Synchronizes the track length selector and displays the MIDI event log for the selected track.
+* @since 1.0.0
+* @return {void}
+*/
 function selTrkIdx(){
   if(document.getElementById("selTrack")){
     let selTrackIndex = document.getElementById("selTrack").selectedIndex;
@@ -3150,9 +3248,21 @@ function selTrkIdx(){
     document.getElementById("trkContent").innerHTML = arrReport[selTrackIndex];
   }
 }
+
+/**
+* Synchronizes vertical scroll position from the track number list to the track length list.
+* @since 1.0.0
+* @return {void}
+*/
 function scrollTrkIdx(){
   document.getElementById('selLength').scrollTop = document.getElementById('selTrack').scrollTop;
 }
+
+/**
+* Synchronizes the track number selector and displays the MIDI event log when a length row is clicked.
+* @since 1.0.0
+* @return {void}
+*/
 function selLengthIdx(){
   if(document.getElementById("selLength")){
     let selLengthIndex = document.getElementById("selLength").selectedIndex;
@@ -3160,9 +3270,22 @@ function selLengthIdx(){
     document.getElementById("trkContent").innerHTML = arrReport[selLengthIndex];
   }
 }
+
+/**
+* Synchronizes vertical scroll position from the track length list to the track number list.
+* @since 1.0.0
+* @return {void}
+*/
 function scrollLengthIdx(){
   document.getElementById('selTrack').scrollTop = document.getElementById('selLength').scrollTop;
 }
+
+/**
+* Toggles the musical notation "Stave" view for the currently selected MIDI track.
+* @since 1.0.0
+* @param {string} id Button DOM ID ('btn_stave').
+* @return {void}
+*/
 function openStave(id){
   var stave = document.getElementById("stave");
 
@@ -3200,6 +3323,8 @@ function openStave(id){
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
     document.getElementById("btn_export").style.boxShadow =
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
+    document.getElementById("btn_import").style.boxShadow =
+    "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
     document.getElementById("btn_record").style.boxShadow =
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
     document.getElementById("btn_setting").style.boxShadow =
@@ -3228,6 +3353,13 @@ function openStave(id){
     }
   }
 }
+
+/**
+* Toggles the MIDI CC and velocity controller curve editor ("Tools" tab) for the selected track.
+* @since 1.0.0
+* @param {string} id Button DOM ID ('btn_tools').
+* @return {void}
+*/
 function openTools(id){
   var stave = document.getElementById("stave");
 
@@ -3262,6 +3394,8 @@ function openTools(id){
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
     document.getElementById("btn_export").style.boxShadow =
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
+    document.getElementById("btn_import").style.boxShadow =
+    "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
     document.getElementById("btn_record").style.boxShadow =
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
     document.getElementById("btn_setting").style.boxShadow =
@@ -3285,74 +3419,74 @@ function openTools(id){
       stave.className = "staveTools";
       let subDiv1 = document.createElement("div");
       subDiv1.id = "btns_tools";
-      subDiv1.setAttribute("style", "display:flex;justify-content: space-around;height:30px;padding-left:37px;background:#C3C3C3;position: sticky;width: 100%;");
+      subDiv1.setAttribute("style", "display:flex;justify-content: flex-end;height:30px;background:#C3C3C3;position: sticky;width: 100%;");
 
       let btn1 = document.createElement("button");
       btn1.id = "tool1";
-      btn1.className = "btn_sequencer";
+      btn1.className = "btn_sequencer_tools";
       btn1.innerText = "Velocity";
       btn1.setAttribute("onclick", "drawTools(id);");
       subDiv1.appendChild(btn1);
 
       let btn2 = document.createElement("button");
       btn2.id = "tool2";
-      btn2.className = "btn_sequencer";
+      btn2.className = "btn_sequencer_tools";
       btn2.innerText = "Volume";
       btn2.setAttribute("onclick", "drawTools(id);");
       subDiv1.appendChild(btn2);
 
       let btn3 = document.createElement("button");
       btn3.id = "tool3";
-      btn3.className = "btn_sequencer";
+      btn3.className = "btn_sequencer_tools";
       btn3.innerText = "Pitch Bend";
       btn3.setAttribute("onclick", "drawTools(id);");
       subDiv1.appendChild(btn3);
 
       let btn4 = document.createElement("button");
       btn4.id = "tool4";
-      btn4.className = "btn_sequencer";
+      btn4.className = "btn_sequencer_tools";
       btn4.innerText = "Panpos";
       btn4.setAttribute("onclick", "drawTools(id);");
       subDiv1.appendChild(btn4);
 
       let btn5 = document.createElement("button");
       btn5.id = "tool5";
-      btn5.className = "btn_sequencer";
+      btn5.className = "btn_sequencer_tools";
       btn5.innerText = "Expression";
       btn5.setAttribute("onclick", "drawTools(id);");
       subDiv1.appendChild(btn5);
 
       let btn6 = document.createElement("button");
       btn6.id = "tool6";
-      btn6.className = "btn_sequencer";
+      btn6.className = "btn_sequencer_tools";
       btn6.innerText = "Modulation";
       btn6.setAttribute("onclick", "drawTools(id);");
       subDiv1.appendChild(btn6);
 
       let btn7 = document.createElement("button");
       btn7.id = "tool7";
-      btn7.className = "btn_sequencer";
+      btn7.className = "btn_sequencer_tools";
       btn7.innerText = "SoftPedal";
       btn7.setAttribute("onclick", "drawTools(id);");
       subDiv1.appendChild(btn7);
 
       let btn8 = document.createElement("button");
       btn8.id = "tool8";
-      btn8.className = "btn_sequencer";
+      btn8.className = "btn_sequencer_tools";
       btn8.innerText = "Sostenuto";
       btn8.setAttribute("onclick", "drawTools(id);");
       subDiv1.appendChild(btn8);
 
       let btn9 = document.createElement("button");
       btn9.id = "tool9";
-      btn9.className = "btn_sequencer";
+      btn9.className = "btn_sequencer_tools";
       btn9.innerText = "Sustain";
       btn9.setAttribute("onclick", "drawTools(id);");
       subDiv1.appendChild(btn9);
 
       let btn10 = document.createElement("button");
       btn10.id = "tool10";
-      btn10.className = "btn_sequencer";
+      btn10.className = "btn_sequencer_tools";
       btn10.innerText = "Balance";
       btn10.setAttribute("onclick", "drawTools(id);");
       subDiv1.appendChild(btn10);
@@ -3397,10 +3531,12 @@ function openTools(id){
     }
   }
 }
+
 /**
- * [openVerify description]
- * @param  {[type]} id [description]
- * @return {[type]}    [description]
+ * Toggles the "Verify" tab and runs asynchronous MIDI note and structure verification.
+ * @since 1.0.0
+ * @param {string} id Button DOM ID ('btn_verify').
+ * @return {void}
  */
 function openVerify(id){
   var stave = document.getElementById("stave");
@@ -3421,7 +3557,7 @@ function openVerify(id){
     stave.style.background = "#C3C3C3";
     //progressVerify off
     let progressVerify = document.getElementById("progress_main");
-    document.getElementById("sequencer_subfooter2").removeChild(progressVerify);
+    if(progressVerify) document.getElementById("sequencer_subfooter2").removeChild(progressVerify);
   }else{
     stave.style.background = "#E3E3E3";
     document.getElementById("btn_verify").style.boxShadow =
@@ -3437,6 +3573,8 @@ function openVerify(id){
     document.getElementById("btn_report").style.boxShadow =
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
     document.getElementById("btn_export").style.boxShadow =
+    "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
+    document.getElementById("btn_import").style.boxShadow =
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
     document.getElementById("btn_record").style.boxShadow =
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
@@ -3473,6 +3611,13 @@ function openVerify(id){
     setTimeout(() => verifyNotes(), 100);
   }
 }
+
+/**
+* Toggles the built-in user "Help" documentation panel inside the sequencer.
+* @since 1.0.0
+* @param {string} id Button DOM ID ('btn_help').
+* @return {void}
+*/
 function openHelp(id){
   var stave = document.getElementById("stave");
 
@@ -3508,6 +3653,8 @@ function openHelp(id){
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
     document.getElementById("btn_export").style.boxShadow =
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
+    document.getElementById("btn_import").style.boxShadow =
+    "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
     document.getElementById("btn_record").style.boxShadow =
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
     document.getElementById("btn_setting").style.boxShadow =
@@ -3524,12 +3671,19 @@ function openHelp(id){
     viewHelp();
   }
 }
+
+/**
+* Toggles the "Export" tab for saving MIDI files or converting them to audio via API2Convert.
+* @since 1.1.0
+* @param {string} id Button DOM ID ('btn_export').
+* @return {void}
+*/
 function openExport(id){
   var stave = document.getElementById("stave");
 
   stave.className = "staveExport";
   stave.innerHTML = "";
-  btnTool =
+  btnTool = "";
 
   arrReport = [];
 
@@ -3547,6 +3701,8 @@ function openExport(id){
     "inset -2px -2px 3px rgba(200, 200, 200, .6),inset 2px 2px 3px rgba(0, 0, 0, .6)";
     if(id) pressBtn = id;
     //Reset other btns
+    document.getElementById("btn_import").style.boxShadow =
+    "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
     document.getElementById("btn_verify").style.boxShadow =
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
     document.getElementById("btn_help").style.boxShadow =
@@ -3575,6 +3731,100 @@ function openExport(id){
     exportMid();
   }
 }
+
+/**
+* Toggles the "Import" tab for WAV/MP3-to-MIDI transcription and initializes the
+* TensorFlow / Basic Pitch AI model in the background.
+* @since 1.1.2
+* @async
+* @param {string} id Button DOM ID ('btn_import').
+* @return {Promise}
+*/
+async function openImport(id){
+  var stave = document.getElementById("stave");
+
+  stave.className = "staveImport";
+  stave.innerHTML = "";
+  btnTool = "";
+
+  arrReport = [];
+
+  document.getElementById("ptrTimeStave").style.display = "none";
+  document.getElementById("btnsStave").style.display = "none";
+
+  if(pressBtn == id){
+    document.getElementById("btn_import").style.boxShadow =
+    "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
+    pressBtn = "";
+    stave.style.background = "#C3C3C3";
+  }else{
+    stave.style.background = "white";
+    document.getElementById("btn_import").style.boxShadow =
+    "inset -2px -2px 3px rgba(200, 200, 200, .6),inset 2px 2px 3px rgba(0, 0, 0, .6)";
+    if(id) pressBtn = id;
+    //Reset other btns
+    document.getElementById("btn_export").style.boxShadow =
+    "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
+    document.getElementById("btn_verify").style.boxShadow =
+    "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
+    document.getElementById("btn_help").style.boxShadow =
+    "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
+    document.getElementById("btn_trackInfo").style.boxShadow =
+    "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
+    document.getElementById("btn_stave").style.boxShadow =
+    "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
+    document.getElementById("btn_tools").style.boxShadow =
+    "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
+    document.getElementById("btn_report").style.boxShadow =
+    "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
+    document.getElementById("btn_record").style.boxShadow =
+    "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
+    document.getElementById("btn_setting").style.boxShadow =
+    "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
+    document.getElementById("btn_about").style.boxShadow =
+    "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
+    document.getElementById("btn_examples").style.boxShadow =
+    "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
+    document.getElementById("btn_errors").style.boxShadow =
+    "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
+    document.getElementById("btn_rules").style.boxShadow =
+    "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
+
+    importAudio();
+
+    try {
+      if (!bpInstance) {
+        const pluginBaseUrl = LiteWebSynthData.url.endsWith('/') ? LiteWebSynthData.url : LiteWebSynthData.url + '/';
+
+        // ADD the /model/ subfolder to the JSON file path.
+        const modelUrl = 'https://adminkov.bcr.by/model/model.json';
+
+        console.log("Loading the AI model at:", modelUrl);
+
+        bpInstance = await initializePitchEngine(modelUrl);
+        // Unpacking the global background AI engine.
+        if (bpInstance) {
+          bpInstance = await bpInstance;
+        } else {
+          console.log("Forced AI initialization...");
+          const pluginBaseUrl = LiteWebSynthData.url.endsWith('/') ? LiteWebSynthData.url : LiteWebSynthData.url + '/';
+          bpInstance = await initializePitchEngine(modelUrl);
+        }
+
+        console.log("AI has been initialized in background");
+      }
+    } catch (error) {
+      console.error(error);
+    }
+  }
+}
+
+/**
+* Toggles live MIDI recording mode on the selected track and starts sequencer playback.
+* @since 1.0.0
+* @param {string} id Button DOM ID ('btn_record').
+* @return {void}
+*/
 function openRecord(id){
   var stave = document.getElementById("stave");
 
@@ -3615,6 +3865,8 @@ function openRecord(id){
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
     document.getElementById("btn_export").style.boxShadow =
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
+    document.getElementById("btn_import").style.boxShadow =
+    "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
     document.getElementById("btn_setting").style.boxShadow =
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
     document.getElementById("btn_about").style.boxShadow =
@@ -3649,6 +3901,14 @@ function openRecord(id){
     }
   }
 }
+
+/**
+* Toggles the "Track Info" inspector allowing edits to track name, bank, instrument,
+* MIDI channel, and viewing measure/note statistics.
+* @since 1.0.0
+* @param {string} id Button DOM ID ('btn_trackInfo').
+* @return {void}
+*/
 function openTrackInfo(id){
   var stave = document.getElementById("stave");
 
@@ -3677,7 +3937,7 @@ function openTrackInfo(id){
     document.getElementById("btn_trackInfo").style.boxShadow =
     "inset -2px -2px 3px rgba(200, 200, 200, .6),inset 2px 2px 3px rgba(0, 0, 0, .6)";
     if(id) pressBtn = id;
-    //Reset other btns
+    //Reset other btns.
     document.getElementById("btn_verify").style.boxShadow =
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
     document.getElementById("btn_stave").style.boxShadow =
@@ -3689,6 +3949,8 @@ function openTrackInfo(id){
     document.getElementById("btn_report").style.boxShadow =
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
     document.getElementById("btn_export").style.boxShadow =
+    "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
+    document.getElementById("btn_import").style.boxShadow =
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
     document.getElementById("btn_record").style.boxShadow =
     "inset 2px 2px 3px rgba(255, 255, 255, .6),inset -2px -2px 3px rgba(0, 0, 0, .6)";
@@ -3783,7 +4045,7 @@ function openTrackInfo(id){
         let banks = document.createElement("select");
         banks.setAttribute("size", 6);
         banks.id = "banksTrackInfo";
-        banks.setAttribute("style", "text-align: center;width:100%;color:black;")
+        banks.setAttribute("style", "text-align: center;");
 
         let bank;
         let banksSF = soundFont.banks;
@@ -3798,13 +4060,12 @@ function openTrackInfo(id){
         td.appendChild(banks);
         tr.appendChild(td);
       }
-
+      //------------------------------------------------------------------
       td = document.createElement("td");                                //Instrument
       td.id = "info_track_instrument";
       let instruments = document.createElement("select");
       instruments.setAttribute("size", 6);
       instruments.id = "instruments";
-      instruments.style.width = "100%";
 
       if("GM" == standMidi || 9 == curCh){
         td.style.width = "30%";
@@ -3818,7 +4079,7 @@ function openTrackInfo(id){
         }
         program.forEach(function(item, index){
           option1 = document.createElement("div");
-          option1.setAttribute("style", "display:flex;width:100%;border:none;");
+          option1.setAttribute("style", "display:flex;width:100%;border:none;height:18px;");
           option1.id = "option1_"+index;
           option1.value = index;
 
@@ -3855,7 +4116,7 @@ function openTrackInfo(id){
           instruments.appendChild(option1);
         });
       }else{
-        td.style.width = "25%";                                         //Instrument
+        td.style.width = "25%";
         td.setAttribute("style","padding: 3px;");
       }
 
@@ -3869,7 +4130,6 @@ function openTrackInfo(id){
       let channels = document.createElement("select");
       channels.setAttribute("size", 6);
       channels.id = "channels";
-      channels.style.width = "100%";
 
       let idChannel = "part1_" + selTrackNum + "_ch";
       let chOld = document.getElementById(idChannel).innerHTML.split(":");
@@ -3879,6 +4139,7 @@ function openTrackInfo(id){
       let freeChannels = synth.getChannelsFree();
       freeChannels.forEach(function(item, index){
         option2 = document.createElement("option");
+        option2.setAttribute("style", "height:18px;");
         option2.id = "option2_"+index;
         option2.value = index;
         option2.innerHTML = "channel number:" + parseInt(item+1);
@@ -3903,12 +4164,12 @@ function openTrackInfo(id){
       let measure_notes = document.createElement("select");
       measure_notes.setAttribute("size", 6);
       measure_notes.id = "info_track_measure_notes";
-      measure_notes.style.width = "100%";
 
       let option3;
       let count = 0;
       arrVexFlow.forEach(function(item, index){
         option3 = document.createElement("option");
+        option3.setAttribute("style", "height:18px;");
         option3.id = "option3_"+index;
         option3.value = index;
 
@@ -3960,6 +4221,13 @@ function openTrackInfo(id){
     }
   }
 }
+
+/**
+* Populates the instrument selector list with presets belonging to the chosen SoundFont bank.
+* @since 1.0.0
+* @param {number} selIndex Selected bank index.
+* @return {void}
+*/
 function getInfoPresets(selIndex){
   let obj = soundFont.banks;
   let program = obj[selIndex].presets.filter(element => element !== null);
@@ -3998,6 +4266,15 @@ function getInfoPresets(selIndex){
     instruments.appendChild(option1);
   });
 }
+
+/**
+* Applies the selected instrument name, bank, and preset number to the active sequencer track.
+* @since 1.0.0
+* @param {string} idInstrument DOM ID of the track's instrument label.
+* @param {string} prm1         Selected instrument or preset name.
+* @param {string} prm2         Program number or formatted '[index] preset' string.
+* @return {void}
+*/
 function getInfoInstr(idInstrument, prm1, prm2){
   let instruments = document.getElementById("instruments").childNodes;
 
@@ -4023,9 +4300,12 @@ function getInfoInstr(idInstrument, prm1, prm2){
     document.getElementById("instruments").selectedIndex = prm2[0];
   }
 }
+
 /**
- * Open Tembre Editor
- */
+* Toggles the visibility of the GM/GS/XG Timbre and SoundFont Editor window.
+* @since 1.0.0
+* @return {void}
+*/
 function OpenEditor(){
   var win_edit = document.getElementById("win_edit");
 
@@ -4035,14 +4315,14 @@ function OpenEditor(){
     win_edit.style.display = "none";
   }
 }
+
 /**
- * Open Graph AudioNodes
- */
+* Toggles the visibility of the interactive Web Audio API node routing diagram canvas.
+* @since 1.0.0
+* @return {void}
+*/
 function OpenGraph(){
   var audiograph = document.getElementById("audiograph");
-
-  //imgs
-  document.getElementById("canvas_imgs").style.display = "none";
 
   if("GM" !== standMidi && 9 !== curCh) drawMetaDataSF2();
 
@@ -4053,6 +4333,12 @@ function OpenGraph(){
     audiograph.style.display = "none";
   }
 }
+
+/**
+* Toggles the visibility of the main multi-track MIDI Sequencer window.
+* @since 1.0.0
+* @return {void}
+*/
 function winSequencer(){
   var win_sequencer = document.getElementById("win_sequencer");
 
@@ -4069,6 +4355,13 @@ function winSequencer(){
     document.getElementById("btn_errors").className = "btn_sequencer";
   }
 }
+
+/**
+* Builds the multi-track UI rows (volume, pan, mute/solo speakers, channel labels)
+* and renders the piano roll grid, time scale, and MIDI notes.
+* @since 1.0.0
+* @return {void}
+*/
 function Sequencer(){
   if(!synth) return;
   var srcMidi  = synth.getMidiSrc();
@@ -4110,14 +4403,14 @@ function Sequencer(){
     trackName.appendChild(element);
 
     if("GM" == standMidi){
-      element.setAttribute("style", "font-size:12px;color:black;width:100%;height:18px;cursor:pointer;white-space: nowrap;overflow: hidden;text-overflow: ellipsis;");
+      element.setAttribute("style", "font-size:12px;color:black;width:100%;height:18px;cursor:pointer;white-space: nowrap;overflow: hidden;text-overflow: ellipsis;margin: 0;font-weight: normal;");
     }else{
-      element.setAttribute("style", "font-size:12px;color:black;width:40%;height:18px;cursor:pointer;white-space: nowrap;overflow: hidden;text-overflow: ellipsis;");
+      element.setAttribute("style", "font-size:12px;color:black;width:40%;height:18px;cursor:pointer;white-space: nowrap;overflow: hidden;text-overflow: ellipsis;margin: 0;font-weight: normal;");
     }
     let elemBank = document.createElement("label");
     elemBank.innerHTML = "bank:0";
     elemBank.id = "part1_" + i + "_elemBank";
-    elemBank.setAttribute("style", "font-size:12px;color:black;width:28%;height:18px;cursor:pointer;");
+    elemBank.setAttribute("style", "font-size:12px;color:black;width:28%;height:18px;cursor:pointer;margin: 0;font-weight: normal;");
     trackName.appendChild(elemBank);
     if("GM" == standMidi){
       elemBank.style.visibility = "hidden";
@@ -4127,7 +4420,7 @@ function Sequencer(){
     let elemPreset = document.createElement("label");
     elemPreset.innerHTML = "preset:0";
     elemPreset.id = "part1_" + i + "_elemPreset";
-    elemPreset.setAttribute("style", "font-size:12px;color:black;width:28%;height:18px;cursor:pointer;");
+    elemPreset.setAttribute("style", "font-size:12px;color:black;width:28%;height:18px;cursor:pointer;margin: 0;font-weight: normal;");
     trackName.appendChild(elemPreset);
     if("GM" == standMidi){
       elemPreset.style.visibility = "hidden";
@@ -4142,7 +4435,7 @@ function Sequencer(){
     element = document.createElement("label");
     element.id = "part1_" + i + "_instr";
     element.innerHTML = "Instrument: ";
-    element.setAttribute("style", "font-size:12px;color:black;width:100%;height:18px;cursor:pointer;white-space: nowrap;");
+    element.setAttribute("style", "font-size:12px;color:black;width:100%;height:18px;cursor:pointer;white-space: nowrap;margin: 0;font-weight: normal;");
     sub_div1.appendChild(element);
 
     let img0 = new Image(32, 32);
@@ -4185,13 +4478,13 @@ function Sequencer(){
     element.id = "part1_"+i+"_ch";
     element.className = "lbl_ch";
     element.innerHTML = "Channel:";
-    element.setAttribute("style", "width:75px;");
+    element.setAttribute("style", "width:75px;margin: 0;font-weight: normal;border: none;");
     sub_div2.appendChild(element);
 
     element = document.createElement("label");
     element.className = "lbl_ch";
     element.innerHTML = "Vol:";
-    element.setAttribute("style", "width:20px;margin-left:5px;");
+    element.setAttribute("style", "width:20px;margin-left:5px;margin: 0;font-weight: normal;border: none;");
     sub_div2.appendChild(element);
 
     element = document.createElement("input");
@@ -4207,7 +4500,7 @@ function Sequencer(){
     element = document.createElement("label");
     element.className = "lbl_ch";
     element.innerHTML = "Pan:";
-    element.setAttribute("style", "width:25px;margin-left:5px;");
+    element.setAttribute("style", "width:25px;margin-left:5px;margin: 0;font-weight: normal;border: none;");
     sub_div2.appendChild(element);
 
     element = document.createElement("input");
@@ -4249,10 +4542,13 @@ function Sequencer(){
   subwin_part2.scrollLeft = changedDataParams.scrollLeft;
   if(changedDataParams.selTrackId)selTrack(changedDataParams.selTrackId);
 }
-function SequencerScale(){
-  //imgs for Graph
-  document.getElementById("canvas_imgs").style.display = "none";
 
+/**
+* Enables or disables the sequencer zoom/scale control depending on whether playback is active.
+* @since 1.0.0
+* @return {void}
+*/
+function SequencerScale(){
   if(synth){
     if (true == synth.playing) {
       document.getElementById("scale").setAttribute("style","pointer-events:none;opacity:0.9;background-color: #f2f2f2;color: #999;cursor:not-allowed;position:absolute;display:flex;justify-content: space-evenly;align-items: center;height:14px;width:40px;overflow: hidden;font-weight:bold;font-size:14px;top:-14px;left:208px;border: 1px solid black;background:#C3C3C3;");
@@ -4261,13 +4557,24 @@ function SequencerScale(){
     }
   }
 }
+
+/**
+• Sends a MIDI Control Change #64 (Damper Pedal / Sustain) message to the active channel.
+• @since 1.0.0
+• @param {boolean} b True to engage sustain (127), false to release (0).
+• @return {void}
+*/
 function Sustain(b){
   synth.send([0xb0+curCh,64,b?127:0]);
 }
+
 /**
- * Check position mouse on audiograph canvas.
- * @return {[type]} [description]
- */
+* Detects mouse hover over Web Audio API nodes on the audio graph canvas and updates
+* the cursor style and hovered node identifier.
+* @since 1.0.0
+* @param {MouseEvent} e Canvas mousemove event object.
+* @return {void}
+*/
 function audiograph_check_pos(e){
   let audiograph = document.getElementById("audiograph");
   let ctx = audiograph.getContext("2d");
@@ -4366,25 +4673,26 @@ function audiograph_check_pos(e){
     }
   }
 }
+
 /**
- * [soundeditorGM_info description]
- * @param  {[type]} id [description]
- */
+* Displays contextual help descriptions for each column header in the GM Timbre Editor.
+* @since 1.0.0
+* @param {string} id DOM ID of the clicked table header (soundeditorGM_th1 to th13).
+* @return {void}
+*/
 function soundeditorGM_info(id){
   let descr_ul = document.getElementById("descr_ul");
   let img_ahdsr   = document.getElementById("img_ahdsr");
 
   img_ahdsr.style.display = "none";
-  descr_ul.style.display = "block";
-  descr_ul.setAttribute("style", "margin: 0px;padding:0;font-size:14px;color:black;font-family: 'Arial, Helvetica, sans-serif'");
 
   switch(id){
     case "soundeditorGM_th1":
       let li1_1 = document.createElement("li");
       let li1_2 = document.createElement("li");
 
-      li1_1.setAttribute("style", "margin-left: 20px;line-height:1.4;cursor:default;z-index: 1");
-      li1_2.setAttribute("style", "margin-left: 20px;line-height:1.4;cursor:default;z-index: 1");
+      li1_1.setAttribute("style", "margin-left: 20px;line-height:1;cursor:default;z-index: 1");
+      li1_2.setAttribute("style", "margin-left: 20px;line-height:1;cursor:default;z-index: 1");
 
       li1_1.innerHTML = "<b>g0</b>: output destination - final output";
       li1_2.innerHTML = "<b>gn</b>: output destination - to specified osc";
@@ -4399,10 +4707,10 @@ function soundeditorGM_info(id){
       let li2_3 = document.createElement("li");
       let li2_4 = document.createElement("li");
 
-      li2_1.setAttribute("style", "margin-left: 20px;line-height:1.4;cursor:default;z-index: 1");
-      li2_2.setAttribute("style", "margin-left: 20px;line-height:1.4;cursor:default;z-index: 1");
-      li2_3.setAttribute("style", "margin-left: 20px;line-height:1.4;cursor:default;z-index: 1");
-      li2_4.setAttribute("style", "margin-left: 20px;line-height:1.4;cursor:default;z-index: 1");
+      li2_1.setAttribute("style", "margin-left: 20px;line-height:1;cursor:default;z-index: 1");
+      li2_2.setAttribute("style", "margin-left: 20px;line-height:1;cursor:default;z-index: 1");
+      li2_3.setAttribute("style", "margin-left: 20px;line-height:1;cursor:default;z-index: 1");
+      li2_4.setAttribute("style", "margin-left: 20px;line-height:1;cursor:default;z-index: 1");
 
       li2_1.innerHTML = "w: waveform - (basic waveforms): sine/sawtooth/square/triangle";
       li2_2.innerHTML = "w: waveform - (summing 1-4 harmonics): w9999";
@@ -4418,7 +4726,7 @@ function soundeditorGM_info(id){
     case "soundeditorGM_th3":
       let li3_1 = document.createElement("li");
 
-      li3_1.setAttribute("style", "margin-left: 20px;line-height:1.4;cursor:default;");
+      li3_1.setAttribute("style", "margin-left: 20px;line-height:1;cursor:default;");
 
       li3_1.innerHTML = "volume";
 
@@ -4428,7 +4736,7 @@ function soundeditorGM_info(id){
     case "soundeditorGM_th4":
       let li4_1 = document.createElement("li");
 
-      li4_1.setAttribute("style", "margin-left: 20px;line-height:1.4;cursor:default;");
+      li4_1.setAttribute("style", "margin-left: 20px;line-height:1;cursor:default;");
 
       li4_1.innerHTML = "tune factor according to note#";
 
@@ -4438,7 +4746,7 @@ function soundeditorGM_info(id){
     case "soundeditorGM_th5":
       let li5_1 = document.createElement("li");
 
-      li5_1.setAttribute("style", "margin-left: 20px;line-height:1.4;cursor:default;");
+      li5_1.setAttribute("style", "margin-left: 20px;line-height:1;cursor:default;");
 
       li5_1.innerHTML = "fixed frequency in Hz";
 
@@ -4448,7 +4756,7 @@ function soundeditorGM_info(id){
     case "soundeditorGM_th6":
       let li6 = document.createElement("li");
 
-      li6.setAttribute("style", "margin-left: 20px;line-height:1.4;cursor:pointer;");
+      li6.setAttribute("style", "margin-left: 20px;line-height:1;cursor:pointer;");
       li6.classList.add("AHDSR");
 
       li6.innerHTML = "<b>Attack</b>: This is the first stage, during which the control voltage rises from its initial value (usually zero) to its peak value. The attack time determines how quickly this rise occurs, with shorter attack times producing a faster, more immediate onset of the sound, and longer attack times creating a slower, more gradual increase in amplitude or other parameter.";
@@ -4459,7 +4767,7 @@ function soundeditorGM_info(id){
     case "soundeditorGM_th7":
       let li7 = document.createElement("li");
 
-      li7.setAttribute("style", "margin-left: 20px;line-height:1.4;cursor:pointer;");
+      li7.setAttribute("style", "margin-left: 20px;line-height:1;cursor:pointer;");
       li7.classList.add("AHDSR");
 
       li7.innerHTML = "<b>Hold</b>: This is the second stage, during which the control voltage remains at its peak value for a specified period. The hold time determines the duration of this constant level, allowing for a sustained peak before the envelope proceeds to the decay stage.";
@@ -4470,7 +4778,7 @@ function soundeditorGM_info(id){
     case "soundeditorGM_th8":
       let li8 = document.createElement("li");
 
-      li8.setAttribute("style", "margin-left: 20px;line-height:1.4;cursor:pointer;");
+      li8.setAttribute("style", "margin-left: 20px;line-height:1;cursor:pointer;");
       li8.classList.add("AHDSR");
 
       li8.innerHTML = "<b>Decay</b>: This is the third stage, during which the control voltage falls from its peak value to the sustain level. The decay time determines how quickly this decrease occurs, with shorter decay times producing a faster transition, and longer decay times resulting in a slower, more gradual change.";
@@ -4481,7 +4789,7 @@ function soundeditorGM_info(id){
     case "soundeditorGM_th9":
       let li9 = document.createElement("li");
 
-      li9.setAttribute("style", "margin-left: 20px;line-height:1.4;cursor:pointer;");
+      li9.setAttribute("style", "margin-left: 20px;line-height:1;cursor:pointer;");
       li9.classList.add("AHDSR");
 
       li9.innerHTML = "<b>Sustain</b>: This is the fourth stage, during which the control voltage remains at a constant level while a note is held or a gate signal is active. The sustain level determines the amplitude or intensity of the sound during this stage, with higher sustain levels resulting in louder or more pronounced sounds, and lower sustain levels producing quieter or more subdued sounds.";
@@ -4492,7 +4800,7 @@ function soundeditorGM_info(id){
     case "soundeditorGM_th10":
       let li10 = document.createElement("li");
 
-      li10.setAttribute("style", "margin-left: 20px;line-height:1.4;cursor:pointer;");
+      li10.setAttribute("style", "margin-left: 20px;line-height:1;cursor:pointer;");
       li10.classList.add("AHDSR");
 
       li10.innerHTML = "<b>Release</b>: This is the final stage, during which the control voltage falls from the sustain level back to its initial value after a note is released or the gate signal is deactivated. The release time determines how quickly this decrease occurs, with shorter release times producing a faster, more abrupt fade-out of the sound, and longer release times resulting in a slower, more gradual decay.";
@@ -4504,8 +4812,8 @@ function soundeditorGM_info(id){
       let li11_1 = document.createElement("li");
       let li11_2 = document.createElement("li");
 
-      li11_1.setAttribute("style", "margin-left: 20px;line-height:1.2;cursor:default;");
-      li11_2.setAttribute("style", "margin-left: 20px;line-height:1.2;cursor:default;");
+      li11_1.setAttribute("style", "margin-left: 20px;line-height:1;cursor:default;");
+      li11_2.setAttribute("style", "margin-left: 20px;line-height:1;cursor:default;");
 
       li11_1.innerHTML= "<b>setBend(ch, val, t)</b>: Set pitch bend state. Notes in this channel are all affected to this pitch modification. val range is 0 to 16384 and the center with no bend is 8192. sensitivity is depends on setBendRange() setting. Default state is 8192.";
       descr_ul.appendChild(li11_1);
@@ -4520,7 +4828,7 @@ function soundeditorGM_info(id){
     case "soundeditorGM_th12":
       let li12_1 = document.createElement("li");
 
-      li12_1.setAttribute("style", "margin-left: 20px;line-height:1.4;cursor:default;");
+      li12_1.setAttribute("style", "margin-left: 20px;line-height:1;cursor:default;");
 
       li12_1.innerHTML = "pitch bend speed factor";
 
@@ -4530,7 +4838,7 @@ function soundeditorGM_info(id){
     case "soundeditorGM_th13":
       let li13_1 = document.createElement("li");
 
-      li13_1.setAttribute("style", "margin-left: 20px;line-height:1.4;cursor:default;");
+      li13_1.setAttribute("style", "margin-left: 20px;line-height:1;cursor:default;");
 
       li13_1.innerHTML = "volume key tracking factor";
 
@@ -4539,56 +4847,38 @@ function soundeditorGM_info(id){
       break;
   }
 }
+
+/**
+* Toggles between the text parameter description list and the visual AHDSR envelope diagram.
+* @since 1.0.0
+* @return {void}
+*/
 function view_ahdsr_img() {
   let descr_ul  = document.getElementById("descr_ul");
-  let descr_li  = document.getElementById("descr_ul").querySelector(".AHDSR");
+  let descr_li  = document.getElementById("descr_ul");
   let img_ahdsr = document.getElementById("img_ahdsr");
+
+  if("GM" !== standMidi) return;
 
   if (descr_li){
     if("none" == img_ahdsr.style.display) {
       descr_ul.style.display = "none";
       img_ahdsr.style.display = "block";
     }else{
-      descr_ul.style.display = "block";
+      descr_ul.style.display = "flex";
       img_ahdsr.style.display = "none";
     }
   }else{
-    descr_ul.style.display = "block";
+    descr_ul.style.display = "flex";
     img_ahdsr.style.display = "none";
   }
 }
-/**
- * [img_resize description]
- * @param  {[type]} id [description]
- * @return {[type]}    [description]
- */
-function img_resize(id) {
- let img = document.getElementById(id);
 
- switch(id){
-    case "webaudiothreshold":
-      if ("70px" == img.style.width) {
-        img.setAttribute("style", "position:absolute;z-index: 1;left:5px;top:-5px;width:255px;height:305px;margin:0 5px;border: 1px solid black;cursor:pointer;");
-      }else{
-        img.setAttribute("style", "position:absolute;z-index: auto;left:180px;top:20px;width:70px;height:50px;margin:0 5px;border: 1px solid black;cursor:pointer;");
-      }
-      break;
-    case "webaudioknee":
-      if ("70px" == img.style.width) {
-        img.setAttribute("style", "position:absolute;z-index: 1;left:5px;top:-5px;width:255px;height:305px;margin:0 5px;border: 1px solid black;cursor:pointer;");
-      }else{
-        img.setAttribute("style", "position:absolute;z-index: auto;left:180px;top:77px;width:70px;height:50px;margin:0 5px;border: 1px solid black;cursor:pointer;");
-      }
-      break;
-    case "webaudioratio":
-      if ("70px" == img.style.width) {
-        img.setAttribute("style", "position:absolute;z-index: 1;left:5px;top:-5px;width:255px;height:305px;margin:0 5px;border: 1px solid black;cursor:pointer;");
-      }else{
-        img.setAttribute("style", "position:absolute;z-index: auto;left:180px;top:134px;width:70px;height:50px;margin:0 5px;border: 1px solid black;cursor:pointer;");
-      }
-      break;
-  }
-}
+/**
+* Loads a custom GM timbre patch for the current program from localStorage.
+* @since 1.0.0
+* @return {void}
+*/
 function patchLoad(){
   let patch = document.getElementById("patch");
   let str = localStorage.getItem("Prog_"+curProg+"_patch");
@@ -4610,6 +4900,12 @@ function patchLoad(){
   inform_panel.style.color = "#A0A378";
   inform_panel.innerHTML = "Patch loaded from local storage";
 }
+
+/**
+* Saves the current GM timbre patch string to localStorage.
+* @since 1.0.0
+* @return {void}
+*/
 function patchSave(){
   let patch = document.getElementById("patch");
 
@@ -4618,6 +4914,12 @@ function patchSave(){
   inform_panel.style.color = "#A0A378";
   inform_panel.innerHTML = "Patch saved to local storage";
 }
+
+/**
+* Deletes the saved custom GM timbre patch for the current program from localStorage.
+* @since 1.0.0
+* @return {void}
+*/
 function patchDelete(){
   let patch = document.getElementById("patch");
 
@@ -4626,9 +4928,15 @@ function patchDelete(){
   inform_panel.style.color = "#A0A378";
   inform_panel.innerHTML = "Patch delete from local storage";
 }
+
 /**
- * Distributes a click event to the associated standardMIDI element.
- * @param  string id ID stdGM,stdGS,stdXG
+ * Switches the active synthesizer standard between GM, GS, and XG, resets playback
+ * state, and initializes the corresponding timbre editor and SoundFont engine.
+ *
+ * @since 1.0.0
+ *
+ * @param {string} id Standard identifier ('GM', 'GS', or 'XG').
+ * @return {void}
  */
 function selStandMidi(id){
   let itemsGS = localStorage.getItem("soundFontsGS");
@@ -4655,7 +4963,7 @@ function selStandMidi(id){
   switch(id){
     case "GM":
       document.getElementById("soundeditorGM").style.display = "table";
-      document.getElementById("sf2viewer").style.display = "none";
+      document.getElementById("sf2editor").style.display = "none";
 
       document.getElementById("GM").setAttribute("value",1);
       document.getElementById("GM").value = 1;
@@ -4666,16 +4974,6 @@ function selStandMidi(id){
       document.getElementById("XG").setAttribute("value",0);
       document.getElementById("XG").value = 0;
 
-      document.getElementById("sw1").style.visibility = "visibility";
-      document.getElementById("sw2").style.visibility = "visibility";
-      document.getElementById("sw3").style.visibility = "visibility";
-      document.getElementById("sw4").style.visibility = "visibility";
-
-      document.getElementById("p_sw1").style.visibility = "visibility";
-      document.getElementById("p_sw2").style.visibility = "visibility";
-      document.getElementById("p_sw3").style.visibility = "visibility";
-      document.getElementById("p_sw4").style.visibility = "visibility";
-
       standMidi = "GM";
       LWS_StartApplication();
       Sequencer();
@@ -4685,8 +4983,9 @@ function selStandMidi(id){
       break;
     case "GS":
       document.getElementById("soundeditorGM").style.display = "none";
-      document.getElementById("sf2viewer").style.display = "block";
-      document.getElementById("soundViewerGSXG").style.display = "table";
+      document.getElementById("sf2editor").style.display = "block";
+      document.getElementById("soundEditorGSXG").style.display = "table";
+      document.getElementById("descr_ul").style.display = "flex";
 
       document.getElementById("GS").setAttribute("value",1);
       document.getElementById("GS").value = 1;
@@ -4697,26 +4996,16 @@ function selStandMidi(id){
       document.getElementById("XG").setAttribute("value",0);
       document.getElementById("XG").value = 0;
 
-      document.getElementById("sw1").style.visibility = "hidden";
-      document.getElementById("sw2").style.visibility = "hidden";
-      document.getElementById("sw3").style.visibility = "hidden";
-      document.getElementById("sw4").style.visibility = "hidden";
-
-      document.getElementById("p_sw1").style.visibility = "hidden";
-      document.getElementById("p_sw2").style.visibility = "hidden";
-      document.getElementById("p_sw3").style.visibility = "hidden";
-      document.getElementById("p_sw4").style.visibility = "hidden";
-
       standMidi = "GS";
 
       let valGS = document.getElementById("GS").getAttribute("soundfonts");
       if(null !== valGS){
-        let tblBody = document.querySelector("#soundViewerGSXG tbody");
+        let tblBody = document.querySelector("#soundEditorGSXG tbody");
         tblBody.innerHTML = "";
         //loader on
         let loader3 = document.createElement("div");
         loader3.className = "loader3";
-        document.getElementById("sf2viewer").appendChild(loader3);
+        document.getElementById("sf2editor").appendChild(loader3);
 
         valGS = valGS.split("|");
 
@@ -4727,8 +5016,9 @@ function selStandMidi(id){
       break;
     case "XG":
       document.getElementById("soundeditorGM").style.display = "none";
-      document.getElementById("sf2viewer").style.display = "block";
-      document.getElementById("soundViewerGSXG").style.display = "table";
+      document.getElementById("sf2editor").style.display = "block";
+      document.getElementById("soundEditorGSXG").style.display = "table";
+      document.getElementById("descr_ul").style.display = "flex";
 
       document.getElementById("XG").setAttribute("value",1);
       document.getElementById("XG").value = 1;
@@ -4739,29 +5029,16 @@ function selStandMidi(id){
       document.getElementById("GS").setAttribute("value",0);
       document.getElementById("GS").value = 0;
 
-      document.getElementById("sw1").style.visibility = "hidden";
-      document.getElementById("sw2").style.visibility = "hidden";
-      document.getElementById("sw3").style.visibility = "hidden";
-      document.getElementById("sw4").style.visibility = "hidden";
-
-      document.getElementById("p_sw1").style.visibility = "hidden";
-      document.getElementById("p_sw2").style.visibility = "hidden";
-      document.getElementById("p_sw3").style.visibility = "hidden";
-      document.getElementById("p_sw4").style.visibility = "hidden";
-
       standMidi = "XG";
-
-      document.getElementById("soundeditorGM").style.display = "none";
-      document.getElementById("soundViewerGSXG").style.display = "table";
 
       let valXG = document.getElementById("XG").getAttribute("soundfonts");
       if(null !== valXG){
-        let tblBody = document.querySelector("#soundViewerGSXG tbody");
+        let tblBody = document.querySelector("#soundEditorGSXG tbody");
         tblBody.innerHTML = "";
         //loader on
         let loader3 = document.createElement("div");
         loader3.className = "loader3";
-        document.getElementById("sf2viewer").appendChild(loader3);
+        document.getElementById("sf2editor").appendChild(loader3);
 
         valXG = valXG.split("|");
 
@@ -4772,51 +5049,155 @@ function selStandMidi(id){
   }
   synth.setStandMidi(standMidi);
 }
+
 /**
- * [initializeLiteWebSynth description]
+ * Loads a local or remote SF2 SoundFont, initializes the synthesizer engine,
+ * renders the timbre editor and node diagram, and preloads active instruments.
  *
- * @return {[type]} [description]
+ * @since 1.0.0
+ * @async
+ * @param {string} standMidi    Active synthesis standard ('GS' or 'XG').
+ * @param {string} fileNameSF   Filename of the target .sf2 SoundFont.
+ * @param {string} fileLocation Storage source ('local' or 'remote').
+ * @return {Promise<void>}
  */
 async function initializeLiteWebSynth(standMidi, fileNameSF, fileLocation) {
-  let contentSF;
+
   try {
-    // 1. Получение SoundFont
+    // 1. Obtaining a SoundFont.
     if("local" == fileLocation){
-      contentSF = await getLocalSoundFonts(fileNameSF,standMidi);
+      LWS_SF2 = await getLocalSoundFonts(fileNameSF,standMidi);
     }
     if("remote" == fileLocation){
-      contentSF = await getRemoteSoundFonts(fileNameSF, standMidi);
+      LWS_SF2 = await getRemoteSoundFonts(fileNameSF, standMidi);
     }
 
-    // 2. Загрузка в базу данных
-    const activeZones = await installSoundFonts(fileNameSF, contentSF);
+    let dataNote = await installSoundFonts();
 
-    // 3. Строим таблицы и схемы в UI
-    await tblTimbreSF(activeZones);
+    // Turn on the oscilloscope.
+    p_swX_click("sw0");
+
+    // 2. Building tables and diagrams in the UI.
+    await tblTimbreSF(dataNote);
     await audioNodesDiagram();
 
-    // 4. Запускаем секвенсор
+    // 3. Launch the sequencer.
     await Sequencer();
 
-    // 5. Выводим информацию
+    // 4. Displaying information
     await infoFileSF();
     await getInfoPrmSF('banks', curBank, '', 'banks');
 
     const presetName = await synth.getProgNameSF(curBank, curPreset);
     await getInfoPrmSF('presets', presetName, curPreset, 'presets');
 
-    // 6. Даем секвенсору микро-паузу (50мс) на случай внутренних скрытых асинхронных процессов
+    // 5. We allow the sequencer a micro-pause (50ms) to account for any underlying, hidden asynchronous processes.
     await new Promise(resolve => setTimeout(resolve, 50));
 
-    // 7. Собираем массив инструментов
-    const arrBanksInstr = await createArrBankPreset();
+    // 6. Assembling a set of tools.
+    let arrBanksInstr = await createArrBankPreset();
 
-    // 8. Финал: запускаем умную предзагрузку
+    // 7. Final step: launching smart preloading
     await applySmartPreload(arrBanksInstr);
 
     console.log("initialize LiteWebSynth");
 
   } catch (error) {
-    console.error("Критическая ошибка при пошаговой инициализации:", error);
+    console.error("Critical error during step-by-step initialization:", error);
   }
 }
+
+/**
+* Prompts the user with a native "Save As" file picker (or fallback download link)
+* to save a generated MIDI or audio Blob to disk.
+* @since 1.1.0
+* @async
+* @param {Blob}   blob     Binary file content to save.
+* @param {string} fileName Suggested default filename including extension.
+* @return {Promise} Resolves to true if saved successfully, false if canceled or failed.
+*/
+async function lwsSaveBlobToFile(blob, fileName) {
+  // Map of supported formats for configuring the dialog box.
+  const formats = {
+    '.mid':  { mime: 'audio/midi', desc: 'MIDI File' },
+    '.midi': { mime: 'audio/midi', desc: 'MIDI File' },
+    '.mp3':  { mime: 'audio/mpeg', desc: 'MP3 Audio File' },
+    '.wav':  { mime: 'audio/wav',  desc: 'WAV Audio File' },
+    '.wma':  { mime: 'audio/x-ms-wma', desc: 'WMA Audio File' },
+    '.m4a':  { mime: 'audio/mp4',  desc: 'M4A Audio File' },
+    '.aac':  { mime: 'audio/aac',  desc: 'AAC Audio File' },
+    '.flac': { mime: 'audio/flac', desc: 'FLAC Audio File' }
+  };
+
+  // Extract the file extension (in lowercase).
+  const ext = fileName.substring(fileName.lastIndexOf('.')).toLowerCase();
+  const config = formats[ext] || { mime: blob.type || 'application/octet-stream', desc: 'Audio File' };
+
+  if (window.showSaveFilePicker) {
+    try {
+      const handle = await window.showSaveFilePicker({
+        suggestedName: fileName,
+        types: [{
+          description: config.desc,
+          accept: { [config.mime]: [ext] },
+        }],
+      });
+      const writable = await handle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      return true;
+    } catch (err) {
+      if (err.name !== 'AbortError') console.error(err);
+      return false;
+    }
+  } else {
+    // Fallback option for browsers that do not support the File System Access API
+    const blobUrl = URL.createObjectURL(blob);
+    const fallbackLink = document.createElement("a");
+    fallbackLink.href = blobUrl;
+    fallbackLink.download = fileName;
+    document.body.appendChild(fallbackLink);
+    fallbackLink.click();
+    document.body.removeChild(fallbackLink);
+    URL.revokeObjectURL(blobUrl);
+    return true;
+  }
+}
+// Automatic interception of any external audio links generated by PHP
+document.addEventListener('click', async function(e) {
+  if (e.target && e.target.classList.contains('download')) {
+    e.preventDefault();
+
+    const linkElement = e.target;
+
+    // Protection against repeated clicks while a download is in progress
+    if (linkElement.style.pointerEvents === 'none') return;
+
+    const fileUrl = linkElement.href;
+    // Let’s retrieve the filename that we just specified in PHP.
+    const fileName = linkElement.getAttribute('download') || 'audio.mp3';
+    const originalText = linkElement.innerHTML;
+
+    try {
+      // Visual indicator for the user.
+      linkElement.style.pointerEvents = 'none';
+      linkElement.innerHTML = '⚡ Downloading...';
+
+      // We download the audio file into memory (thanks to the API having CORS enabled, this will work)
+      const response = await fetch(fileUrl);
+      if (!response.ok) throw new Error('Error loading file from server');
+      const audioBlob = await response.blob();
+
+      // We pass it to our unified function. It will then trigger "Save As..." itself.
+      await lwsSaveBlobToFile(audioBlob, fileName);
+    } catch (error) {
+      console.error('Error while forcing the download dialog to appear:', error);
+      // If something breaks (for example, the internet goes down), open the link in a new tab as a backup.
+      window.open(fileUrl, '_blank');
+    } finally {
+      // Restoring the link to its original state
+      linkElement.style.pointerEvents = 'auto';
+      linkElement.innerHTML = originalText;
+    }
+  }
+});

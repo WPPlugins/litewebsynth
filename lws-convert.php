@@ -15,7 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 /**
- * Create a JOB
+ * Create a Job for converting MIDI to audio.
  *
  * @param string $_master_api_key  Received from the site [https://account.api2convert.com/user/apikeys].
  * @param string $conversion_data Conversion parameters.
@@ -42,12 +42,12 @@ function lite_web_synth_create_job( string $_master_api_key, string $conversion_
 		return wp_json_encode( array( 'errors' => $response->get_error_message() ) );
 	}
 
-	// Возвращаем чистое тело ответа сервера (JSON).
+	// We return the clean body of the server response (JSON).
 	return wp_remote_retrieve_body( $response );
 }
 
 /**
- * UPLOAD a local file
+ * UPLOAD a local midi file.
  *
  * @param string $_master_api_key Received from the site [https://account.api2convert.com/user/apikeys].
  * @param string $server          Conversion server address.
@@ -57,17 +57,16 @@ function lite_web_synth_create_job( string $_master_api_key, string $conversion_
 function lite_web_synth_file_upload( string $_master_api_key, string $server, string $job_id, $file ) {
 	$url = $server . '/upload-file/' . $job_id;
 
-	// Читаем бинарный контент файла. Локальный временный файл с диска сервера.
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
 	$file_contents = file_get_contents( $file );
 	if ( false === $file_contents ) {
 		return wp_json_encode( array( 'error' => 'Could not read file contents.' ) );
 	}
 
-	// Формируем уникальный boundary для передачи multipart/form-data.
+	// We generate a unique boundary for transmitting multipart/form-data.
 	$boundary = 'wp_remote_post_boundary_' . wp_rand( 1000, 9999 );
 
-	// Собираем правильное тело multipart/form-data, как это делал cURL под капотно.
+	// Constructing a proper multipart/form-data body.
 	$body  = '--' . $boundary . "\r\n";
 	$body .= 'Content-Disposition: form-data; name="file"; filename="' . basename( $file ) . '"' . "\r\n";
 	$body .= 'Content-Type: audio/midi' . "\r\n\r\n";
@@ -129,16 +128,17 @@ function lite_web_synth_get_job_info( string $_master_api_key, string $job_id ) 
 /**
  * The main function of converting a midi file into an audio format.
  *
- * @param  [type] $_master_api_key   Received from the site [https://account.api2convert.com/user/apikeys].
- * @param  [type] $_file_midi        [description].
- * @param  [type] $_file_name        [description].
- * @param  [type] $_file_size        [description].
- * @param  [type] $_format_audio     [description].
- * @param  [type] $_mode_audio       [description].
- * @param  [type] $_codec_audio      [description].
- * @param  [type] $_frequency_audio  [description].
- * @param  [type] $_resolution_audio [description].
- * @param  [type] $_bitrate_audio    [description].
+ * @param string     $_master_api_key   Received from the site [https://account.api2convert.com/user/apikeys].
+ * @param string     $_file_midi        Decoded binary content of the source MIDI file.
+ * @param string     $_file_name        Sanitized MIDI file name.
+ * @param int|string $_file_size        Size of the source MIDI file in bytes.
+ * @param string     $_format_audio     Target audio format (mp3, wav, wma, m4a, aac, flac).
+ * @param string     $_mode_audio       Audio channel mode (mono, stereo).
+ * @param string     $_codec_audio      Audio codec identifier (wma1, wma2, aac, alac, copy).
+ * @param int|string $_frequency_audio  Audio sample rate in Hz (8000 to 96000).
+ * @param int|string $_resolution_audio Audio bit depth (8, 16, 24, 32).
+ * @param int|string $_bitrate_audio    Audio bitrate in kbps (24 to 256).
+ * @return void
  */
 function lite_web_synth_convert(
 	/**
@@ -359,14 +359,21 @@ function lite_web_synth_convert(
 	);
 
 	if ( '' !== $download ) {
-		echo wp_kses( "<br><a class='download' href=$download download>download file</a>", $allowed_html );
+		$pure_name = pathinfo( $_file_name, PATHINFO_FILENAME );
+
+		$final_filename = $pure_name . '.' . $_format_audio;
+
+		echo wp_kses(
+			'<br><a class="download" href="' . esc_url( $download ) . '" download="' . esc_attr( $final_filename ) . '">download file</a>',
+			$allowed_html
+		);
 	}
 }
 /**
  * Validate masterAPIkey.
  *
- * @param string $master_api_key Received from the site [https://api2convert.com].
- * @return string.
+ * @param string $master_api_key Received from the site https://api2convert.com.
+ * @return string
  */
 function lite_web_synth_validate_master_api_key( $master_api_key ) {
 	return trim( stripslashes( $master_api_key ) );
@@ -518,28 +525,23 @@ function lite_web_synth_validate_bitrate_audio( $bitrate_audio ) {
  * are intentionally omitted here to allow public front-end functionality.
  */
 function lite_web_synth_export() {
-	// 1. Проверяем только защитный токен (nonce) для гостей и пользователей
 	if ( ! check_ajax_referer( 'LiteWebSynth', 'nonce', false ) ) {
-	    wp_send_json_error( 'Invalid security token', 403 );
+		wp_send_json_error( 'Invalid security token', 403 );
 	}
 
-	// 2. Безопасно очищаем входящие данные от инъекций
 	$master_api_key = isset( $_POST['master_api_key'] ) ? sanitize_text_field( wp_unslash( $_POST['master_api_key'] ) ) : '';
 	$file_id        = isset( $_POST['file_id'] ) ? absint( $_POST['file_id'] ) : 0;
 
-	// Защищенная очистка входящих POST данных (вместо прямого $_POST)
 	$master_api_key = isset( $_POST['master_api_key'] ) ? sanitize_text_field( wp_unslash( $_POST['master_api_key'] ) ) : '';
 	$file_id        = isset( $_POST['file_id'] ) ? absint( $_POST['file_id'] ) : 0;
 	$format         = isset( $_POST['format'] ) ? sanitize_key( $_POST['format'] ) : 'mp3';
 
-	// 1. ЗАЩИТА CSRF: Проверяем наличие и валидность nonce
 	if ( ! isset( $_POST['nonce'] ) ) {
 		wp_die( 'LiteWebSynth: nonce missing.', 'Security Error', array( 'response' => 403 ) );
 	}
 
 	$_lite_web_synth_nonce = sanitize_text_field( wp_unslash( $_POST['nonce'] ) );
 
-	// Используем стандартную функцию WordPress вместо ручного сравнения md5/строк.
 	if ( ! wp_verify_nonce( $_lite_web_synth_nonce, 'LiteWebSynth' ) ) {
 		wp_die( 'Security check failed!', 'Security Error', array( 'response' => 403 ) );
 	}

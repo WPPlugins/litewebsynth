@@ -1,13 +1,21 @@
 /**
- * Description: This library is able to play soundfonts (sf2 files) with the Web Audio API..
+ * Description: This library is able to play soundfonts (sf2 files) with the Web Audio API.
  *
  * @package     LiteWebSynth
  * @category    module js
  * @author      felixroos <https://github.com/felixroos/sfumato>
- * @copyright   sfumato
+ * @author      Oleg Klenitsky <https://adminkov.bcr.by/midi/>
  * @license     GPL-2.0-or-later
  */
 
+/**
+ * Splits a musical note string into pitch class, accidental, and octave tokens.
+ *
+ * @since 1.0.0
+ *
+ * @param {string} note The note string (e.g., "C#4", "Bb3").
+ * @return {Array<string|number|undefined>} Tuple of `[pitchClass, accidental, octave]`, or an empty array if invalid.
+ */
 const tokenizeNote = note => {
   if (typeof note !== "string") {
     return []
@@ -19,9 +27,23 @@ const tokenizeNote = note => {
   }
   return [pc, acc, oct ? Number(oct) : undefined]
 }
+
+/**
+ * Semitone offsets for note accidental characters.
+ *
+ * @since 1.0.0
+ * @type {Object<string, number>}
+ */
 const accs = { "#": 1, b: -1, s: 1 }
 
-// turns the given note into its midi number representation
+/**
+ * Converts a note name or MIDI number into a numeric MIDI note value.
+ *
+ * @since 1.0.0
+ *
+ * @param {string|number} note The note string (e.g., "A4") or MIDI number.
+ * @return {number} The corresponding MIDI note number.
+ */
 const toMidi = note => {
   if (typeof note === "number") {
     return note
@@ -35,12 +57,25 @@ const toMidi = note => {
   return (Number(oct) + 1) * 12 + chroma + offset
 }
 
-// timecents to seconds
+/**
+ * Converts SoundFont timecents to seconds.
+ *
+ * @since 1.0.0
+ *
+ * @param {number} timecents The duration in timecents.
+ * @return {number} The duration in seconds.
+ */
 const tc2s = timecents => Math.pow(2, timecents / 1200)
-// seconds to timecents
-const s2tc = seconds => Math.round(Math.log2(seconds) * 1200)
-const normalizePermille = permille => permille / 1000
 
+/**
+ * Rounds a floating-point number to a specified number of decimal places.
+ *
+ * @since 1.0.0
+ *
+ * @param {number} n      The number to round.
+ * @param {number} digits The number of decimal digits to keep.
+ * @return {number} The rounded number.
+ */
 const precision = (n, digits) => {
   const factor = Math.pow(10, digits)
   return Math.round(n * factor) / factor

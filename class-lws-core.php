@@ -18,13 +18,14 @@ if ( ! defined( 'ABSPATH' ) ) {
 /**
  * Create an administrative control panel.
  */
-class Core {
+class Lws_Core {
 	/**
 	 * Shortcode.
 	 *
 	 * @var array
 	 */
 	private $pages_shortcode = array();
+
 	/**
 	 * Constructor.
 	 */
@@ -33,6 +34,7 @@ class Core {
 			add_action( 'admin_menu', array( $this, 'litewebsynth_admin_menu' ) );
 		}
 	}
+
 	/**
 	 * Add menu page for admin panel.
 	 */
@@ -51,6 +53,7 @@ class Core {
 			);
 		}
 	}
+
 	/**
 	 * Create and control page Overview.
 	 */
@@ -62,7 +65,7 @@ class Core {
 			<br>
 			<div class="content_overview" style="max-width: 850px; line-height: 1.6;">
 
-				<!-- 1. ПРИОРИТЕТ: Что это такое и архитектура -->
+				<!-- 1. PRIORITY: What it is and its architecture -->
 				<h2 class="h2_overview"><?php esc_html_e( 'Traffic & Hosting Resource Optimization (Hybrid Cloud)', 'litewebsynth' ); ?></h2>
 				<p class="p_overview">
 					<?php
@@ -70,7 +73,7 @@ class Core {
 					?>
 				</p>
 
-				<!-- 2. ПРИОРИТЕТ: Преимущества -->
+				<!-- 2. PRIORITY: Advantages -->
 				<p class="p_overview">
 					<b><?php esc_html_e( 'Key benefits for your website hosting:', 'litewebsynth' ); ?></b>
 				</p>
@@ -93,7 +96,7 @@ class Core {
 
 				<hr style="margin: 25px 0; border: 0; border-top: 1px solid #ccd0d4;">
 
-				<!-- 3. ПРИОРИТЕТ: Локальная загрузка кастомных SF2 -->
+				<!-- 3. PRIORITY: Local loading of custom SF2 files -->
 				<h2 class="h2_overview"><?php esc_html_e( 'Custom SoundFonts Deployment', 'litewebsynth' ); ?></h2>
 				<p class="p_overview">
 					<?php esc_html_e( 'Site administrators can upload custom SoundFonts (.sf2) files for public use. To do this, transfer your files using a file manager or FTP to the following plugin directories:', 'litewebsynth' ); ?>
@@ -105,20 +108,20 @@ class Core {
 
 				<hr style="margin: 25px 0; border: 0; border-top: 1px solid #ccd0d4;">
 
-				<!-- 4. ПРИОРИТЕТ: Техническая настройка сервера -->
+				<!-- 4. PRIORITY: Technical server configuration -->
 				<h2 class="h2_overview" style="color: #007cba;"><?php esc_html_e( 'Server Configuration for Heavy SoundFonts (> 1GB)', 'litewebsynth' ); ?></h2>
 				<p class="p_overview">
 					<?php esc_html_e( 'To ensure stable downloads of heavy files without connection timeouts, LiteWebSynth uses Chunked Resumable Downloads. For this feature to work seamlessly, your server must be configured to support CORS and Range HTTP headers.', 'litewebsynth' ); ?>
 				</p>
 
-				<!-- ИНТЕРАКТИВНЫЙ БЛОК ТЕСТИРОВАНИЯ СЕРВЕРА -->
+				<!-- INTERACTIVE SERVER TESTING UNIT -->
 				<div class="lws-test-container" style="background: #fff; max-width: 760px; margin: 20px 0; padding: 20px; border: 1px solid #ccd0d4; border-radius: 4px; box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
 					<h3 style="margin-top: 0;"><?php esc_html_e( 'Server Capability Test', 'litewebsynth' ); ?></h3>
 					<p style="margin-bottom: 15px;"><?php esc_html_e( 'Click the button below to check if your current server configuration supports chunked downloads for heavy files.', 'litewebsynth' ); ?></p>
 
 					<button type="button" id="lws-run-test-btn" class="button button-primary"><?php esc_html_e( 'Test Server Configuration', 'litewebsynth' ); ?></button>
 
-					<!-- Сюда JS будет выводить результат -->
+					<!-- JS will output the result here -->
 					<div id="lws-test-result" style="margin-top: 15px; display: none; padding: 12px; border-radius: 4px;"></div>
 				</div>
 
@@ -149,16 +152,10 @@ if ($request_method = 'OPTIONS') {
 }
 					</pre>
 				</div>
-
-				<!-- Troubleshooting Note -->
-				<div class="notice notice-warning" style="max-width: 800px; margin-top: 20px; padding: 5px 15px; border-left-color: #dba617;">
-					<p><strong><?php esc_html_e( '⚠️ Troubleshooting Note for Nginx + Apache Reverse Proxy:', 'litewebsynth' ); ?></strong> <?php esc_html_e( 'If your hosting environment uses Nginx to serve static files directly (bypassing Apache), the `.htaccess` rules might be ignored for `.sf2` files. In this case, either apply Method 2 (Nginx configuration) or disable the "Direct Static Delivery / Nginx Static Cache" option in your hosting control panel for this website.', 'litewebsynth' ); ?></p>
-				</div>
-
 			</div>
 		</div>
 
-		<!-- СКРИПТ ПРОВЕРКИ ЗАГОЛОВКОВ СЕРВЕРА -->
+		<!-- SERVER HEADER CHECK SCRIPT -->
 		<script style="display:none;">
 		document.addEventListener('DOMContentLoaded', function() {
 			const testBtn = document.getElementById('lws-run-test-btn');
@@ -173,18 +170,18 @@ if ($request_method = 'OPTIONS') {
 				resultDiv.className = '';
 
 				try {
-					// Делаем HEAD запрос к текущему URL (странице админки), чтобы проверить заголовки сервера
+					// We perform a HEAD request to the current URL (the admin page) in order to check the server headers.
 					const response = await fetch(window.location.href, { method: 'HEAD' });
 
-					// Извлекаем заголовки ответа браузера
+					// Extracting browser response headers.
 					const acceptRanges = response.headers.get('accept-ranges');
 					const allowHeaders = response.headers.get('access-control-allow-headers');
 
 					let isRangeOk = (acceptRanges === 'bytes');
 					let isCorsOk = allowHeaders && allowHeaders.toLowerCase().includes('range');
 
-					// Для динамических страниц WP accept-ranges может не отдаваться, но для статики он включен.
-					// Поэтому базово проверяем общую готовность CORS, так как это основной маркер.
+					// For dynamic WP pages, `Accept-Ranges` might not be sent, but it is enabled for static content.
+					// Therefore, as a baseline, we check the overall CORS readiness, since this is the primary indicator.
 					if (response.ok) {
 						resultDiv.style.display = 'block';
 						resultDiv.style.background = '#edfaef';

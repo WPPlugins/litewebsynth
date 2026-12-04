@@ -1,206 +1,502 @@
 /**
- * Description: WebAudio Sequencer of Synthesizer.
+ * Multi-Track MIDI Sequencer, VexFlow Notation, and AI Audio-to-MIDI Engine for LiteWebSynth.
  *
- * Functions for GUI:
- *   drawTimeScale()
- *   drawTimeScaleBeats(offset, lengthMeasure, lengthBeat)
- *   drawRangeNotes()
- *   drawNotesStrip()
- *   drawVexflow(clef)
- *   drawHeaderInfo()
- *   drawTrackInfo()
- *   drawNotesSong()
- *   drawNote(ch, note, offset, delta)
- *   viewHelp()
-
- * Function of services:
- *   ptrTimeDragDrope(e)
- *   selTrack(id)
- *   speaker_on_off(id)
- *   btnScale(id)
+ * Manages the interactive SVG piano roll grid, time signature and BPM rulers,
+ * automated VexFlow sheet music engraving, MIDI CC curve editors, local TensorFlow /
+ * Basic Pitch audio-to-MIDI transcription, procedural AI music composition, and
+ * cloud audio export workflows.
  *
- * Functions checking, formatting, retrieving data:
- *   durationNote(lengthNote,sub_item)
- *
- * @package     LiteWebSynth
- * @category    module js
- * @author      Oleg Klenitsky <https://adminkov.bcr.by/midi/>
- * @copyright   2024 Oleg Klenitsky
- * @license     GPL-2.0-or-later
+ * @package    LiteWebSynth
+ * @subpackage SequencerEngine
+ * @author     Oleg Klenitsky <https://bcr.by>
+ * @copyright  2024 Oleg Klenitsky
+ * @license    GPL-2.0-or-later
+ * @since      1.0.0
  */
 
 "use strict";
 
-const svgns = "http://www.w3.org/2000/svg";
-
-var midiFile;
-
-var errMidi = [];
-
-var scale = 1;
-
-var ptrTimeIsDragging = false;
-var ptrTimeStartX, ptrTimeInitLeft;
-
-var ptrTimeStaveIsDragging = false;
-var ptrTimeStaveStartX, ptrTimeStaveInitLeft;
+/**
+ * Map of target stem tracks enabled for AI audio-to-MIDI transcription or procedural generation.
+ *
+ * @since 1.1.2
+ * @type {{Vocals: boolean, Bass: boolean, Keyboards: boolean, Drums: boolean}}
+ */
+const selectedImportTracks = {
+  Vocals: true,
+  Bass: true,
+  Keyboards: true,
+  Drums: true
+};
 
 /**
- * Working with changed data.
- * @type {Boolean}
+ * XML namespace URI used for dynamically creating SVG piano roll elements.
+ *
+ * @since 1.0.0
+ * @type {string}
+ */
+const svgns = "http://www.w3.org/2000/svg";
+
+/**
+ * Parsed Standard MIDI File (SMF) object representing the active composition.
+ *
+ * @since 1.0.0
+ * @type {Object|undefined}
+ */
+var midiFile;
+
+/**
+ * Collection of validation and structural warning messages detected in the active MIDI file.
+ *
+ * @since 1.0.0
+ * @type {Array<string>}
+ */
+var errMidi = [];
+
+/**
+ * Horizontal zoom multiplier for the piano roll grid and timeline ruler (0.25 to 4).
+ *
+ * @since 1.0.0
+ * @type {number}
+ */
+var scale = 1;
+
+/**
+ * Indicates whether the user is actively dragging the main piano roll playhead pointer.
+ *
+ * @since 1.0.0
+ * @type {boolean}
+ */
+var ptrTimeIsDragging = false;
+
+/**
+ * Initial cursor X-coordinate when a drag gesture begins on the piano roll playhead.
+ *
+ * @since 1.0.0
+ * @type {number|null|undefined}
+ */
+var ptrTimeStartX;
+
+/**
+ * Initial left CSS offset (in pixels) of the piano roll playhead when dragging starts.
+ *
+ * @since 1.0.0
+ * @type {number|null|undefined}
+ */
+var ptrTimeInitLeft;
+
+/**
+ * Indicates whether the user is actively dragging the VexFlow sheet music playhead pointer.
+ *
+ * @since 1.0.0
+ * @type {boolean}
+ */
+var ptrTimeStaveIsDragging = false;
+
+/**
+ * Initial cursor X-coordinate when a drag gesture begins on the VexFlow score playhead.
+ *
+ * @since 1.0.0
+ * @type {number|null|undefined}
+ */
+var ptrTimeStaveStartX;
+
+/**
+ * Initial left CSS offset (in pixels) of the VexFlow score playhead when dragging starts.
+ *
+ * @since 1.0.0
+ * @type {number|null|undefined}
+ */
+var ptrTimeStaveInitLeft;
+
+/**
+ * Tracks whether unsaved edits exist on the active piano roll canvas.
+ *
+ * @since 1.0.0
+ * @type {boolean}
  */
 var changedData = false;
 
 /**
- * [changedDataParams description]
+ * Stores scroll offsets and active track selection for restoring viewport state after reload.
+ *
+ * @since 1.0.0
  * @type {Object}
+ * @property {number}          scrollTop  Vertical scroll offset in pixels.
+ * @property {number}          scrollLeft Horizontal scroll offset in pixels.
+ * @property {number|string}   [selTrackId] Selected track identifier.
  */
 var changedDataParams = {
-  scrollTop: 230,
+  scrollTop: 228,
   scrollLeft: 0
 };
 
+/**
+ * Top timeline ruler canvas element (`#canvas_scale_part2`).
+ *
+ * @since 1.0.0
+ * @type {HTMLCanvasElement|undefined}
+ */
 var cnvScale;
+
+/**
+ * Left vertical 88-key piano keyboard canvas element (`#canvas_rangeNotes_part2`).
+ *
+ * @since 1.0.0
+ * @type {HTMLCanvasElement|undefined}
+ */
 var cnvRange;
+
+/**
+ * Background piano roll grid canvas element (`#canvas_body_part2`).
+ *
+ * @since 1.0.0
+ * @type {HTMLCanvasElement|undefined}
+ */
 var cnvBody;
+
+/**
+ * Interactive SVG overlay element (`#svg_body_part2`) hosting note rectangles, circles, and selection boxes.
+ *
+ * @since 1.0.0
+ * @type {SVGSVGElement|undefined}
+ */
 var svgBody;
 
+/**
+ * SVG `<rect>` element representing the active marquee group selection border.
+ *
+ * @since 1.0.0
+ * @type {SVGRectElement|undefined}
+ */
 var groupBorder;
+
+/**
+ * Indicates whether the user is currently drawing a marquee selection rectangle on the piano roll.
+ *
+ * @since 1.0.0
+ * @type {boolean}
+ */
 var groupBorderDrawing = false;
-var groupBorderStartX, groupBorderStartY;
+
+/**
+ * Starting X-coordinate (in pixels) of a marquee selection drag gesture.
+ *
+ * @since 1.0.0
+ * @type {number|undefined}
+ */
+var groupBorderStartX;
+
+/**
+ * Starting Y-coordinate (in pixels) of a marquee selection drag gesture.
+ *
+ * @since 1.0.0
+ * @type {number|undefined}
+ */
+var groupBorderStartY;
+
+/**
+ * Drag direction orientation (`"left"` or `"right"`) of the marquee selection box.
+ *
+ * @since 1.0.0
+ * @type {string|undefined}
+ */
 var groupBorderCorner;
+
+/**
+ * Cache of SVG note elements currently highlighted inside the marquee selection box.
+ *
+ * @since 1.0.0
+ * @type {Array<SVGElement>}
+ */
 var selNotesCash = [];
 
+/**
+ * 2D rendering context for the timeline ruler canvas (`cnvScale`).
+ *
+ * @since 1.0.0
+ * @type {CanvasRenderingContext2D|undefined}
+ */
 var ctxScale;
+
+/**
+ * 2D rendering context for the vertical piano keyboard canvas (`cnvRange`).
+ *
+ * @since 1.0.0
+ * @type {CanvasRenderingContext2D|undefined}
+ */
 var ctxRange;
+
+/**
+ * 2D rendering context for the background piano roll grid canvas (`cnvBody`).
+ *
+ * @since 1.0.0
+ * @type {CanvasRenderingContext2D|undefined}
+ */
 var ctxBody;
 
 /**
- * Purpose: revers of arrNotes (name of notes).
- * Used: drawRangeNotes(), drawNotesStrip(), testNotesStrip().
- * Source: synth.arrNotes
- * @type {Array}
+ * Reversed array of pitch names (C8 down to A0) used for top-to-bottom piano roll rendering.
+ *
+ * @since 1.0.0
+ * @type {Array<string>}
  */
 var arrRevers = [];
 
 /**
- * Purpose: draw rects of notes on cnvBody by drawNote(ch, note, offset, delta).
- * Used: drawNotesStrip(), testNotesStrip().
- * Source: arrRevers.
- * @type {array}
+ * Vertical Y-coordinate lookup table mapping note indices to canvas pixel rows.
+ *
+ * @since 1.0.0
+ * @type {Array<number>}
  */
 var arrNotesTrack = [];
 
 /**
- * Purpose: channels for sounding in a synthesizer.
- * Used: speaker_on_off(id).
- * Source: drawTrackInfo().
- * @type {Array}
+ * List of unmuted MIDI channel indices (0–15) enabled for audio playback.
+ *
+ * @since 1.0.0
+ * @type {Array<number>}
  */
 var arrChannelsPlay = [];
 
 /**
- * Purpose: draw notes on musical staff by drawVexflow(clef).
- * Source: arrMusicalPart, arrMeasures.
- * @type {array}
+ * Formatted measure-by-measure note strings prepared for VexFlow EasyScore rendering.
+ *
+ * @since 1.0.0
+ * @type {Array<Array>}
  */
 var arrVexFlow = [];
 
 /**
- * Purpose: create arrVexFlow by drawNotesSong().
- * Source: arrTracksEvents[numTrack].
- * @type {array}
+ * Grouped note and chord objects extracted from the currently selected MIDI track.
+ *
+ * @since 1.0.0
+ * @type {Array<Object>}
  */
 var arrMusicalPart = [];
+
 /**
- * Array of notes with errors from VexFlow
- * @type {Array}
+ * Collection of measures and notes flagged by VexFlow duration validation.
+ *
+ * @since 1.0.0
+ * @type {Array<Array>}
  */
 var arrBadNotes = [];
 
 /**
- * Purpose: draw rects of notes on cnvBody by drawNotesSong().
- * Used: dataCheck().
- * Source: midiFile.getTrackEvents(numTrack);
- * @type {array}
+ * Raw MIDI event arrays indexed by track number.
+ *
+ * @since 1.0.0
+ * @type {Array<Array<Object>>}
  */
 var arrTracksEvents = [];
 
 /**
- * Purpose: draw nunMeasures on musical staff by drawVexflow(clef).
- * Used: formatMusicalPart(), dataCheck().
- * Source: arrTimeSignatureNoBPM.
- * @type {array}
+ * Measure boundary metadata mapping measure indices to absolute MIDI ticks and time signatures.
+ *
+ * @since 1.0.0
+ * @type {Array<Object>}
  */
 var arrMeasures = [];
 
 /**
- * Purpose: Serve to synchronize the movement of ptrTimeStave relative to ptrTime.
- * @type {Array}
+ * Horizontal SVG X-coordinates of rendered measures used to synchronize the score playhead.
+ *
+ * @since 1.0.0
+ * @type {Array<Object>}
  */
 var arrMeasuresStave = [];
 
 /**
- * Purpose: draw nunMeasures, lines, flags on cnvScale by drawTimeScale().
- * Used: dataCheck().
- * Source: arrTimeSignature.
- * @type {Array}
+ * Filtered list of MIDI Meta Time Signature events (subtype 0x58), excluding tempo changes.
+ *
+ * @since 1.0.0
+ * @type {Array<Object>}
  */
 var arrTimeSignatureNoBPM = [];
 
 /**
- * Purpose: drawTimeScale()
- * Source: synth.getTimeSignature();
- * @type {array}
+ * Combined timeline of MIDI Meta Time Signature (0x58) and Set Tempo (0x51) events.
+ *
+ * @since 1.0.0
+ * @type {Array<Object>}
  */
 var arrTimeSignature = [];
 
 /**
- * arrTrkCh[Channel] = part1_numPart;
- * @type {Array}
+ * Lookup table mapping MIDI channel numbers (0–15) to sequencer track indices.
+ *
+ * @since 1.0.0
+ * @type {Array<number>}
  */
 var arrTrkCh = [];
 
 /**
- * [arrNotesRecord description]
- * @type {Array}
+ * Temporary buffer holding MIDI note-on offsets, durations, and velocities during live recording.
+ *
+ * @since 1.0.0
+ * @type {Array<Object>}
  */
 var arrNotesRecord = [];
 
 /**
- * [arrBanksInstr description]
- * @type {Array}
+ * Active channel, bank, and preset combinations queued for smart SoundFont preloading.
+ *
+ * @since 1.0.0
+ * @type {Array<Object>}
  */
 var arrBanksInstr = [];
 
 /**
- * Tools Sequencer
- * @type {Array}
+ * Temporary working buffer for drawing or editing MIDI CC automation curves.
+ *
+ * @since 1.0.0
+ * @type {Array<Object>}
  */
 var arrDraft      = [];
+
+/**
+ * Per-track arrays of Note-On velocity values (MIDI event `0x90`, `param2`).
+ *
+ * @since 1.0.0
+ * @type {Array<Array<Object>>}
+ */
 var arrVelocity   = [];
+
+/**
+ * Per-track arrays of Channel Volume automation events (MIDI CC 7).
+ *
+ * @since 1.0.0
+ * @type {Array<Array<Object>>}
+ */
 var arrVolume     = [];
+
+/**
+ * Per-track arrays of Pitch Bend wheel events (MIDI status `0xE0`).
+ *
+ * @since 1.0.0
+ * @type {Array<Array<Object>>}
+ */
 var arrPitchBend  = [];
+
+/**
+ * Per-track arrays of Stereo Pan position events (MIDI CC 10).
+ *
+ * @since 1.0.0
+ * @type {Array<Array<Object>>}
+ */
 var arrPanpos     = [];
+
+/**
+ * Per-track arrays of Expression controller events (MIDI CC 11).
+ *
+ * @since 1.0.0
+ * @type {Array<Array<Object>>}
+ */
 var arrExpression = [];
+
+/**
+ * Per-track arrays of Modulation wheel / vibrato depth events (MIDI CC 1).
+ *
+ * @since 1.0.0
+ * @type {Array<Array<Object>>}
+ */
 var arrModulation = [];
+
+/**
+ * Per-track arrays of Sustain (Damper) pedal events (MIDI CC 64).
+ *
+ * @since 1.0.0
+ * @type {Array<Array<Object>>}
+ */
 var arrSustain    = [];
+
+/**
+ * Per-track arrays of Sostenuto pedal events (MIDI CC 66).
+ *
+ * @since 1.0.0
+ * @type {Array<Array<Object>>}
+ */
 var arrSostenuto  = [];
+
+/**
+ * Per-track arrays of Soft pedal (una corda) events (MIDI CC 67).
+ *
+ * @since 1.0.0
+ * @type {Array<Array<Object>>}
+ */
 var arrSoftPedal  = [];
+
+/**
+ * Per-track arrays of Stereo Balance controller events (MIDI CC 8).
+ *
+ * @since 1.0.0
+ * @type {Array<Array<Object>>}
+ */
 var arrBalance    = [];
 
+/**
+ * Cumulative duration or tick length accumulator across MIDI tracks.
+ *
+ * @since 1.0.0
+ * @type {number}
+ */
 var sumLength  = 0;
+
+/**
+ * One-based index of the currently selected sequencer track, or an empty string if none is selected.
+ *
+ * @since 1.0.0
+ * @type {number|string}
+ */
 var selTrackNum = "";
 
+/**
+ * Title of the active MIDI composition.
+ *
+ * @since 1.0.0
+ * @type {string}
+ */
 var nameComposition = "";
 
+/**
+ * Guard flag set when interacting with track volume or pan sliders to suppress row selection.
+ *
+ * @since 1.0.0
+ * @type {boolean}
+ */
 var click_sliders = false;
+
+/**
+ * Guard flag set when toggling a track's mute speaker button to suppress row selection.
+ *
+ * @since 1.0.0
+ * @type {boolean}
+ */
 var click_speaker = false;
 
+/**
+ * Active VexFlow musical clef (`"treble"`, `"bass"`, `"alto"`, `"tenor"`, `"soprano"`, `"percussion"`, or `"french"`).
+ *
+ * @since 1.0.0
+ * @type {string}
+ */
 var clef = "treble";
 
+/**
+ * Current playback/recording cursor position measured in MIDI ticks during live recording.
+ *
+ * @since 1.0.0
+ * @type {number}
+ */
 var rec_cur_tick = 0;
 
+/**
+ * Resets all MIDI CC and velocity automation arrays across all sequencer tracks.
+ *
+ * @since 1.0.0
+ * @return {void}
+ */
 function initArrTools(){
   arrDraft      = [];
   arrVelocity   = [];
@@ -214,18 +510,13 @@ function initArrTools(){
   arrSoftPedal  = [];
   arrBalance    = [];
 }
+
 /**
- * [drawTimeScale description]
+ * Renders the top timeline ruler with measure numbers, BPM tempo markers,
+ * time signature flags, and vertical beat grid lines across the piano roll.
  *
- * EVENT_META_SET_TEMPO = 0x51;      //81
- * tempoBPM: 120  - 120 1/4notes per 1 minute (or 120 beats per minute)
- * tempo: 500 000 - 1/4note - 500 000 microseconds
- *
- * EVENT_META_TIME_SIGNATURE = 0x58; //88
- * param1 - time signature numerator
- * param2 - power of 2 - time signature denominator
- * param3 - tiks (24 of 1/4note, 48 of 1/2note)  PPQN
- * param4 - number of 1/32 notes per measure
+ * @since 1.0.0
+ * @return {void}
  */
 function drawTimeScale(){
   var ppqn = synth.getPPQN();
@@ -357,9 +648,12 @@ function drawTimeScale(){
     }
   }
 }
+
 /**
- * [drawVertKbd description]
- * @return {[type]} [description]
+ * Draws the vertical 88-key piano keyboard along the left edge of the sequencer grid.
+ *
+ * @since 1.0.0
+ * @return {void}
  */
 function drawVertKbd(){
   cnvRange = document.getElementById("canvas_rangeNotes_part2");
@@ -414,9 +708,13 @@ function drawVertKbd(){
     }
   });
 }
+
 /**
- * [drawRangeNotes description]
- * @return {[type]} [description]
+ * Calculates total vertical pitch height, sizes the piano roll canvases and SVG overlay,
+ * and invokes vertical keyboard rendering.
+ *
+ * @since 1.0.0
+ * @return {void}
  */
 function drawRangeNotes(){
   svgBody  = document.getElementById("svg_body_part2");
@@ -443,15 +741,20 @@ function drawRangeNotes(){
 
   drawVertKbd();
 }
+
 /**
- * [cnvScaleMenu description]
- * e.offsetX+42 - координата на timeScale - px.
+ * Displays a context menu on the timeline ruler allowing the user to add, edit, or delete
+ * time signatures, empty measures, and BPM tempo events.
  *
- * @param  {[type]} e [description]
+ * @since 1.0.0
+ *
+ * @param {MouseEvent} e Timeline canvas contextmenu event object.
+ * @return {void}
  */
 function cnvScaleMenu(e){
   var selectedNotes;
   var ppqn = synth.getPPQN();
+  var posMeasure;
   var cnvScaleCoords = getCoords(cnvScale);
   var menu = document.createElement("div");
   var container = document.getElementById("win_part2");
@@ -462,7 +765,7 @@ function cnvScaleMenu(e){
   if(oldMenuRight) container.removeChild(oldMenuRight);
 
   let deltaOffset = 450-parseInt(cnvScaleCoords.left);
-  let posX = e.clientX-cnvScaleCoords.left-deltaOffset;
+  let posX = Math.round(e.clientX-cnvScaleCoords.left-deltaOffset)+4;
 
   if(posX <= 560){
     menu.style.left = parseInt(posX+52) +"px";
@@ -498,7 +801,7 @@ function cnvScaleMenu(e){
   div_item1Menu.appendChild(item1Menu);div_item1Menu.appendChild(item1MenuInput1);div_item1Menu.appendChild(item1MenuSelect1);
   menu.appendChild(div_item1Menu);
 
-  item1Menu.addEventListener("click",function(e) {
+  item1Menu.addEventListener("click",async function(e) {
     changedDataParams = {
       scrollTop: subwin_part2.scrollTop,
       scrollLeft: subwin_part2.scrollLeft,
@@ -519,7 +822,7 @@ function cnvScaleMenu(e){
     let endArray = true;
     let i;
     for(i=0; i<arrTimeSignature.length; i++){
-      if(offset < arrTimeSignature[i].tick && "" !== item1MenuInput1.value && "" !== item1MenuSelect1.value){
+      if(offset < arrTimeSignature[i].tick && "" !== prm1 && "" !== prm2){
         arrTimeSignature.splice(i, 0, obj);
         endArray = false;
         break;
@@ -532,9 +835,10 @@ function cnvScaleMenu(e){
     }
     if(true == endArray)arrTimeSignature.push(obj);
     //перезаписать файл
-    if("" !== item1MenuInput1.value && "" !== item1MenuSelect1.value){
-      let data = saveTempMidi();
-      synth.loadMIDIUrl(data);
+    if("" !== prm1 && "" !== prm2){
+      let data = await saveTempMidi();
+      await synth.loadMIDI(data);
+      await Sequencer();
       changedData = false;
     }
 
@@ -562,7 +866,7 @@ function cnvScaleMenu(e){
   }
   menu.appendChild(item2Menu);
 
-  item2Menu.addEventListener("click",function(e) {
+  item2Menu.addEventListener("click",async function(e) {
     changedDataParams = {
       scrollTop: subwin_part2.scrollTop,
       scrollLeft: subwin_part2.scrollLeft,
@@ -588,8 +892,9 @@ function cnvScaleMenu(e){
 
     if(true == delTimeSignature){
       //перезаписать файл
-      let data = saveTempMidi();
-      synth.loadMIDIUrl(data);
+      let data = await saveTempMidi();
+      await synth.loadMIDI(data);
+      await Sequencer();
       changedData = false;
     }
     container.removeChild(menu);
@@ -619,7 +924,7 @@ function cnvScaleMenu(e){
 
   menu.appendChild(div_item3Menu);
 
-  item3Menu.addEventListener("click",function(e) {
+  item3Menu.addEventListener("click",async function(e) {
     changedDataParams = {
       scrollTop: subwin_part2.scrollTop,
       scrollLeft: subwin_part2.scrollLeft,
@@ -640,7 +945,7 @@ function cnvScaleMenu(e){
     let endArray = true;
     let i;
     for(i=0; i<arrTimeSignature.length; i++){
-      if(offset < arrTimeSignature[i].tick && "" !== item3MenuInput1.value && "" !== item3MenuSelect1.value){
+      if(offset < arrTimeSignature[i].tick && "" !== prm1 && "" !== prm2){
         arrTimeSignature.splice(i, 0, obj);
         endArray = false;
         break;
@@ -653,10 +958,11 @@ function cnvScaleMenu(e){
     }
 
     if(true == endArray)arrTimeSignature.push(obj);
-    //перезаписать файл
-    if("" !== item3MenuInput1.value && "" !== item3MenuSelect1.value){
-      let data = saveTempMidi();
-      synth.loadMIDIUrl(data);
+    // overwrite the file
+    if("" !== prm1 && "" !== prm2){
+      let data = await saveTempMidi();
+      await synth.loadMIDI(data);
+      await Sequencer();
       changedData = false;
     }
 
@@ -692,23 +998,33 @@ function cnvScaleMenu(e){
   let item4Menu = document.createElement("label");
   item4Menu.id = "item4MenuScaleTime";
   item4Menu.innerHTML = "Add measure";
-  item4Menu.addEventListener("click",function(e) {
+
+  posMeasure = undefined;
+  for(let i=0; i<arrMeasures.length; i++){
+    posMeasure = arrMeasures[i].tick;
+    if(posX >= (posMeasure-ppqn/4)/12 && posX <= (posMeasure+ppqn/4)/12){
+      posMeasure = posMeasure/12;
+      break;
+    }else{
+      posMeasure = undefined;
+    }
+  }
+
+  if(posMeasure){
+    item4Menu.setAttribute("style","display:flex;justify-content:space-between;align-items: center;height:20px;font-size:12px;pointer-events:all;opacity: 1.0;");
+  }else{
+    item4Menu.setAttribute("style","display:flex;justify-content:space-between;align-items: center;height:20px;font-size:12px;pointer-events:none;opacity: 0.5;");
+  }
+
+  item4Menu.addEventListener("click",async function(e) {
     changedDataParams = {
       scrollTop: subwin_part2.scrollTop,
       scrollLeft: subwin_part2.scrollLeft,
       selTrackId: ""
     };
-    //action...
-    let posMeasure;
-    for(let i=0; i<arrMeasures.length; i++){
-      posMeasure = arrMeasures[i].tick;
-      if(posX+deltaOffset >= (posMeasure-ppqn/4)/12 && posX+deltaOffset <= (posMeasure+ppqn/4)/12){
-        posMeasure = posMeasure/12;
-        break;
-      }
-    }
+
     if("" !== selTrackNum){
-      //Вставляем пустой такт для выбранного трека
+      // Insert an empty measure for the selected track
       selectedNotes = svgBody.querySelectorAll(`[fill='#0073AA']`);
       selectedNotes.forEach(function(item, index){
         if("rect" == item.tagName){
@@ -722,12 +1038,13 @@ function cnvScaleMenu(e){
           }
         }
       });
-      //перезаписать файл
-      var data = saveTempMidi();
-      synth.loadMIDIUrl(data);
+      // overwrite the file
+      var data = await saveTempMidi();
+      await synth.loadMIDIUrl(data);
       changedData = false;
+
     }else{
-      //Вставляем пустой такт для всех треков
+      // Insert an empty measure for all tracks
       let notes = svgBody.childNodes;
       Array.from(notes).forEach(function(item, index){
         if("rect" == item.tagName){
@@ -741,26 +1058,44 @@ function cnvScaleMenu(e){
           }
         }
       });
-      //перезаписать файл
-      var data = saveTempMidi();
-      synth.loadMIDIUrl(data);
+      // overwrite the file
+      var data = await saveTempMidi();
+      await synth.loadMIDIUrl(data);
       changedData = false;
     }
     container.removeChild(menu);
   });
+
   menu.appendChild(item4Menu);
   //---------------------------------------------item5Menu
   let item5Menu = document.createElement("label");
   item5Menu.id = "item5MenuScaleTime";
   item5Menu.innerHTML = "Del measure";
-  item5Menu.addEventListener("click",function(e) {
+
+  posMeasure = undefined;
+  for(let i=0; i<arrMeasures.length; i++){
+    posMeasure = arrMeasures[i].tick;
+    if(posX >= (posMeasure-ppqn/4)/12 && posX <= (posMeasure+ppqn/4)/12){
+      posMeasure = posMeasure/12;
+      break;
+    }else{
+      posMeasure = undefined;
+    }
+  }
+
+  if(posMeasure){
+    item5Menu.setAttribute("style","display:flex;justify-content:space-between;align-items: center;height:20px;font-size:12px;pointer-events:all;opacity: 1.0;");
+  }else{
+    item5Menu.setAttribute("style","display:flex;justify-content:space-between;align-items: center;height:20px;font-size:12px;pointer-events:none;opacity: 0.5;");
+  }
+
+  item5Menu.addEventListener("click",async function(e) {
     changedDataParams = {
       scrollTop: subwin_part2.scrollTop,
       scrollLeft: subwin_part2.scrollLeft,
       selTrackId: selTrackNum
     };
     //action...
-    let posMeasure;
     for(let i=0; i<arrMeasures.length; i++){
       posMeasure = arrMeasures[i].tick;
       if(posX+deltaOffset >= (posMeasure-ppqn/4)/12 && posX+deltaOffset <= (posMeasure+ppqn/4)/12){
@@ -769,7 +1104,7 @@ function cnvScaleMenu(e){
       }
     }
     if("" !== selTrackNum){
-      //Удаляем ноты для выбранного такта и выбранного трека
+      // Delete notes for the selected measure and the selected track
       selectedNotes = svgBody.querySelectorAll(`[fill='#0073AA']`);
       selectedNotes.forEach(function(item, index){
         if("rect" == item.tagName){
@@ -785,7 +1120,7 @@ function cnvScaleMenu(e){
           }
         }
       });
-      //Правую часть всех нот, выбранного трека сдвигаем влево на один такт
+      // Shift the right-hand portion of all notes in the selected track one measure to the left.
       selectedNotes = svgBody.querySelectorAll(`[fill='#0073AA']`);
       selectedNotes.forEach(function(item, index){
         if("rect" == item.tagName){
@@ -799,12 +1134,12 @@ function cnvScaleMenu(e){
           }
         }
       });
-      //перезаписать файл
-      var data = saveTempMidi();
-      synth.loadMIDIUrl(data);
+      // overwrite the file
+      var data = await saveTempMidi();
+      await synth.loadMIDIUrl(data);
       changedData = false;
     }else{
-      //Удаляем ноты для выбранного такта и для всех треков
+      // Delete notes for the selected measure and for all tracks
       let notes = svgBody.childNodes;
       Array.from(notes).forEach(function(item, index){
         if("rect" == item.tagName){
@@ -820,7 +1155,7 @@ function cnvScaleMenu(e){
           }
         }
       });
-      //Правую часть всех нот, всех треков сдвигаем влево на один такт
+      // Shift the right-hand portion of all notes—across all tracks—one bar to the left.
       notes = svgBody.childNodes;
       Array.from(notes).forEach(function(item, index){
         if("rect" == item.tagName){
@@ -834,9 +1169,9 @@ function cnvScaleMenu(e){
           }
         }
       });
-      //перезаписать файл
-      var data = saveTempMidi();
-      synth.loadMIDIUrl(data);
+      // overwrite the file
+      var data = await saveTempMidi();
+      await synth.loadMIDIUrl(data);
       changedData = false;
     }
     container.removeChild(menu);
@@ -861,7 +1196,7 @@ function cnvScaleMenu(e){
   div_item6Menu.appendChild(item6Menu);div_item6Menu.appendChild(item6MenuInput);
   menu.appendChild(div_item6Menu);
 
-  item6Menu.addEventListener("click",function(e) {
+  item6Menu.addEventListener("click",async function(e) {
     changedDataParams = {
       scrollTop: subwin_part2.scrollTop,
       scrollLeft: subwin_part2.scrollLeft,
@@ -883,11 +1218,12 @@ function cnvScaleMenu(e){
         break;
       }
     }
-    if(true == endArray)arrTimeSignature.push(obj);
-    //перезаписать файл
+    if(true == endArray) arrTimeSignature.push(obj);
+    // overwrite the file
     if("" !== item6MenuInput.value){
-      let data = saveTempMidi();
-      synth.loadMIDIUrl(data);
+      let data = await saveTempMidi();
+      await synth.loadMIDI(data);
+      await Sequencer();
       changedData = false;
     }
 
@@ -915,7 +1251,7 @@ function cnvScaleMenu(e){
     }
   }
 
-  item7Menu.addEventListener("click",function(e) {
+  item7Menu.addEventListener("click",async function(e) {
     changedDataParams = {
       scrollTop: subwin_part2.scrollTop,
       scrollLeft: subwin_part2.scrollLeft,
@@ -925,8 +1261,9 @@ function cnvScaleMenu(e){
     if("" !== i){
       arrTimeSignature.splice(i, 1);
       //перезаписать файл
-      let data = saveTempMidi();
-      synth.loadMIDIUrl(data);
+      let data = await saveTempMidi();
+      await synth.loadMIDI(data);
+      await Sequencer();
       changedData = false;
     }
     container.removeChild(menu);
@@ -969,7 +1306,7 @@ function cnvScaleMenu(e){
     }
   }
 
-  item8Menu.addEventListener("click",function(e) {
+  item8Menu.addEventListener("click",async function(e) {
     changedDataParams = {
       scrollTop: subwin_part2.scrollTop,
       scrollLeft: subwin_part2.scrollLeft,
@@ -979,8 +1316,9 @@ function cnvScaleMenu(e){
     if("" !== item8MenuInput.value){
       arrTimeSignature[i].tempoBPM = parseInt(item8MenuInput.value);
       //перезаписать файл
-      let data = saveTempMidi();
-      synth.loadMIDIUrl(data);
+      let data = await saveTempMidi();
+      await synth.loadMIDI(data);
+      await Sequencer();
       changedData = false;
     }
     container.removeChild(menu);
@@ -988,6 +1326,13 @@ function cnvScaleMenu(e){
 
   container.appendChild(menu);
 }
+
+/**
+ * Closes and removes any open timeline ruler context menus from the DOM.
+ *
+ * @since 1.0.0
+ * @return {void}
+ */
 function cnvScaleClick(){
   var container = document.getElementById("win_part2");
   var oldMenuLeft = document.getElementById("menuScaleTime_left");
@@ -996,15 +1341,20 @@ function cnvScaleClick(){
   if(oldMenuLeft) container.removeChild(oldMenuLeft);
   if(oldMenuRight) container.removeChild(oldMenuRight);
 }
+
 /**
- * Draw notes Strip.
+ * Sizes the horizontal piano roll canvases and draws alternating horizontal pitch lanes
+ * for natural and accidental notes.
+ *
+ * @since 1.0.0
+ * @return {void}
  */
 function drawNotesStrip(){
   var ppqn  = synth.getPPQN();
   var maxTick = synth.getSongDurationTicks();
 
   cnvScale = document.getElementById("canvas_scale_part2");
-  cnvScale.width = (Math.round((maxTick+ppqn)/12))*scale; //длинна в тиках / 12тиков на 1px
+  cnvScale.width = (Math.round((maxTick+ppqn)/12))*scale; // length in ticks / 12 ticks per 1px
   cnvScale.style.width = cnvScale.width + "px";
 
   ctxScale = cnvScale.getContext("2d");
@@ -1062,7 +1412,7 @@ function drawNotesStrip(){
       }
     }
   });
-  //бемоли - диезы
+  // flats - sharps
   y1 = 0;
   arrRevers.forEach(function(element, index){
     if(-1 == element.indexOf("#")){
@@ -1102,8 +1452,10 @@ function drawNotesStrip(){
 }
 
 /**
- * For debug arrNotesTrack.
- * @return {[type]} [description]
+ * Renders debug pitch labels onto the piano roll grid rows to verify Y-coordinate alignment.
+ *
+ * @since 1.0.0
+ * @return {void}
  */
 function testNotesStrip(){
   ctxBody.font = "normal 10px arial";
@@ -1120,13 +1472,13 @@ function testNotesStrip(){
   	}
   });
 }
+
 /**
- *Documentation - https://vexflow.github.io/vexflow-examples/guides/getting-started/
+ * Generates a print-ready VexFlow sheet music layout in a centered popup window
+ * and invokes the browser print dialog.
  *
- *Формирование листа A4 музыкальной тетради
- *отступ слева будет примерно 236 пикселей
- *отступы сверху, снизу и справа — примерно 59 пикселей
- *Рабочая зона формата A4 в пикселях обычно составляет 2480 x 3508 пикселей
+ * @since 1.0.0
+ * @return {void}
  */
 function printStave(){
   document.getElementById("popupStave").innerHTML = "";
@@ -1471,8 +1823,20 @@ function printStave(){
     x += 100;
   }
 }
+
+/**
+ * Opens a centered browser popup window accounting for multi-monitor offsets and system zoom.
+ *
+ * @since 1.0.0
+ *
+ * @param {string} url   Target URL to load in the popup.
+ * @param {string} title Window title attribute.
+ * @param {number} w     Desired window width in pixels.
+ * @param {number} h     Desired window height in pixels.
+ * @return {Window|null} Reference to the newly opened browser window.
+ */
 function popupCenter(url, title, w, h){
-  // Учтите возможность использования двух мониторов
+  // Ability to use two monitors
   const dualScreenLeft = window.screenLeft !== undefined ? window.screenLeft : window.screenX;
   const dualScreenTop = window.screenTop !== undefined ? window.screenTop : window.screenY;
 
@@ -1488,6 +1852,14 @@ function popupCenter(url, title, w, h){
 
   return newWindow;
 }
+
+/**
+ * Calculates the required horizontal pixel width for the VexFlow SVG stave container
+ * based on total measures, time signature changes, notes, and multi-measure rests.
+ *
+ * @since 1.0.0
+ * @return {number} Total stave width in pixels.
+ */
 function getStaveWidth(){
   let staveWidth = 0;
   let allMeausuresCount = 0;
@@ -1497,7 +1869,7 @@ function getStaveWidth(){
   let numCurMeasure = 0;
   let allAbsences = 0;
 
-  //Считаем количество смен размера такта
+  // Count the number of time signature changes
   for(let i=0; i < arrMeasures.length-1; i++){
     let numMeasure = arrMeasures[i].measure;
     if(arrMeasures[i].duration && true == getMeasureVexFlow(numMeasure)){
@@ -1505,7 +1877,7 @@ function getStaveWidth(){
     }
   }
 
-  //Считаем количество нот и количество пауз
+  // Count the number of notes and the number of rests
   arrVexFlow.forEach(function(item, idx){
     let notesCount = item[1].split(",").length;
     allNotesCount += notesCount;
@@ -1523,6 +1895,15 @@ function getStaveWidth(){
 
   return staveWidth;
 }
+
+/**
+ * Checks whether the specified measure contains any rendered notes in arrVexFlow.
+ *
+ * @since 1.0.0
+ *
+ * @param {number} numMeasure Zero-based measure index.
+ * @return {boolean} True if the measure has VexFlow note data, false otherwise.
+ */
 function getMeasureVexFlow(numMeasure){
   let search = false;
   arrVexFlow.forEach(function(item, idx){
@@ -1530,10 +1911,15 @@ function getMeasureVexFlow(numMeasure){
   });
   return search;
 }
+
 /**
- * [btnsStave description]
- * @param  {[type]} id [description]
- * @return {[type]}    [description]
+ * Sets the active musical clef ('treble', 'bass', 'alto', 'tenor', 'soprano', 'percussion', or 'french'),
+ * updates toolbar button states, and redraws the VexFlow score.
+ *
+ * @since 1.0.0
+ *
+ * @param {string} id Clef button identifier.
+ * @return {void}
  */
 function btnsStave(id){
 
@@ -1660,11 +2046,13 @@ function btnsStave(id){
   }
   drawVexflow();
 }
+
 /**
- * [drawVexflow description]
- * documentation    https://vexflow.github.io/vexflow-examples/guides/getting-started/
+ * Renders interactive VexFlow musical notation for the currently selected MIDI track,
+ * including beams, ties, multi-measure rests, and click-to-seek note listeners.
  *
- * @return {[type]} [description]
+ * @since 1.0.0
+ * @return {void}
  */
 function drawVexflow(){
   document.getElementById("stave").innerHTML="";
@@ -1892,27 +2280,35 @@ function drawVexflow(){
   //Array of notes with errors from VexFlow
   arrBadNotes = score.badNotes();
 }
+
 /**
- * [ptrTimeDown description]
- * @param  {[type]} e [description]
- * @return {[type]}   [description]
+ * Initiates horizontal drag tracking for the main piano roll playhead pointer.
+ *
+ * @since 1.0.0
+ *
+ * @param {MouseEvent} e Pointer mousedown event object.
+ * @return {void}
  */
 function ptrTimeDown(e){
   var ptrTime = document.getElementById('ptrTime');
   ptrTimeIsDragging = true;
-  ptrTimeStartX = e.clientX; // начальная координата курсора по X
-  ptrTimeInitLeft = ptrTime.offsetLeft; // начальная позиция элемента по X
-  ptrTime.style.cursor = 'grabbing'; // меняем курсор
+  ptrTimeStartX = e.clientX;            // initial X-coordinate of the cursor
+  ptrTimeInitLeft = ptrTime.offsetLeft; // initial X position of the element
+  ptrTime.style.cursor = 'grabbing';    // changing the cursor
 }
+
 /**
- * [ptrTimeMove description]
- * @param  {[type]} e [description]
- * @return {[type]}   [description]
+ * Updates the horizontal position of the piano roll playhead pointer while dragging.
+ *
+ * @since 1.0.0
+ *
+ * @param {MouseEvent} e Pointer mousemove event object.
+ * @return {void}
  */
 function ptrTimeMove(e){
   if (!ptrTimeIsDragging) return;
-  e.preventDefault(); // предотвращаем выделение текста
-  const deltaX = e.clientX - ptrTimeStartX; // вычисляем смещение по X
+  e.preventDefault();                       // prevent text selection
+  const deltaX = e.clientX - ptrTimeStartX; // calculate the X offset
   if(ptrTimeInitLeft + deltaX < 0){
     ptrTime.style.left = 0;
     ptrTimeIsDragging =false;
@@ -1923,38 +2319,50 @@ function ptrTimeMove(e){
     ptrTime.style.left = (ptrTimeInitLeft + deltaX) + 'px';
   }
 }
+
 /**
- * [ptrTimeUp description]
- * @param  {[type]} e [description]
- * @return {[type]}   [description]
+ * Finalizes drag tracking for the main piano roll playhead pointer.
+ *
+ * @since 1.0.0
+ *
+ * @param {MouseEvent} e Pointer mouseup event object.
+ * @return {void}
  */
 function ptrTimeUp(e){
   ptrTimeIsDragging = false;
   ptrTimeStartX = null;
   ptrTimeInitLeft = null;
-  ptrTime.style.cursor = 'grab'; // возвращаем курсор
+  ptrTime.style.cursor = 'grab'; // returning the cursor
 }
+
 /**
- * [ptrTimeStaveDown description]
- * @param  {[type]} e [description]
- * @return {[type]}   [description]
+ * Initiates horizontal drag tracking for the VexFlow musical score playhead pointer.
+ *
+ * @since 1.0.0
+ *
+ * @param {MouseEvent} e Stave pointer mousedown event object.
+ * @return {void}
  */
 function ptrTimeStaveDown(e){
   var ptrTimeStave = document.getElementById('ptrTimeStave');
   ptrTimeStaveIsDragging = true;
-  ptrTimeStaveStartX = e.clientX; // начальная координата курсора по X
-  ptrTimeStaveInitLeft = ptrTimeStave.offsetLeft; // начальная позиция элемента по X
-  ptrTimeStave.style.cursor = 'grabbing'; // меняем курсор
+  ptrTimeStaveStartX = e.clientX;                 // initial X-coordinate of the cursor
+  ptrTimeStaveInitLeft = ptrTimeStave.offsetLeft; // initial X position of the element
+  ptrTimeStave.style.cursor = 'grabbing';         // changing the cursor
 }
+
 /**
- * [ptrTimeStaveMove description]
- * @param  {[type]} e [description]
- * @return {[type]}   [description]
+ * Updates the horizontal position of the VexFlow musical score playhead pointer while dragging.
+ *
+ * @since 1.0.0
+ *
+ * @param {MouseEvent} e Stave pointer mousemove event object.
+ * @return {void}
  */
 function ptrTimeStaveMove(e){
   if (!ptrTimeStaveIsDragging) return;
-  e.preventDefault(); // предотвращаем выделение текста
-  const deltaX = e.clientX - ptrTimeStaveStartX; // вычисляем смещение по X
+  e.preventDefault();                            // prevent text selection
+  const deltaX = e.clientX - ptrTimeStaveStartX; // calculate the X offset
   if(ptrTimeStaveInitLeft + deltaX < 0){
     ptrTimeStave.style.left = 0;
     ptrTimeStaveIsDragging =false;
@@ -1965,21 +2373,30 @@ function ptrTimeStaveMove(e){
     ptrTimeStave.style.left = (ptrTimeStaveInitLeft + deltaX) + 'px';
   }
 }
+
 /**
- * [ptrTimeStaveUp description]
- * @param  {[type]} e [description]
- * @return {[type]}   [description]
+ * Finalizes drag tracking for the VexFlow musical score playhead pointer.
+ *
+ * @since 1.0.0
+ *
+ * @param {MouseEvent} e Stave pointer mouseup event object.
+ * @return {void}
  */
 function ptrTimeStaveUp(e){
   ptrTimeStaveIsDragging = false;
   ptrTimeStaveStartX = null;
   ptrTimeStaveInitLeft = null;
-  ptrTimeStave.style.cursor = 'grab'; // возвращаем курсор
+  ptrTimeStave.style.cursor = 'grab'; // returning the cursor
 }
+
 /**
- * [ptrTime description]
- * @param  {[type]} e [description]
- * @return {[type]}   [description]
+ * Enables click-and-drag scrubbing on the timeline playhead and seeks synthesizer playback
+ * to the corresponding MIDI tick.
+ *
+ * @since 1.0.0
+ *
+ * @param {MouseEvent} e Playhead mousedown event object.
+ * @return {void}
  */
 function ptrTimeDragDrope(e){
   ptrTime.style.cursor = "grab";
@@ -2008,9 +2425,13 @@ function ptrTimeDragDrope(e){
     ptrTime.style.cursor = "pointer";
   }
 }
+
 /**
- * [drawHeaderInfo description]
- * @return {[type]} [description]
+ * Populates the sequencer header fields with track count, song title, tempo BPM,
+ * MIDI format type, and PPQN resolution.
+ *
+ * @since 1.0.0
+ * @return {void}
  */
 function drawHeaderInfo(){
   let typeMidi = synth.getTypeMidi();
@@ -2028,6 +2449,13 @@ function drawHeaderInfo(){
   document.getElementById("midi_type").value = synth.getTypeMidi();
   document.getElementById("ppqn").value = synth.getPPQN();
 }
+
+/**
+ * Extracts non-note metadata and controller events grouped by track for Type 0, 1, or 2 MIDI files.
+ *
+ * @since 1.0.0
+ * @return {Array<Array<Object>>} Array of track event collections.
+ */
 function getTracksInfo(){
   let typeMidi = synth.getTypeMidi();
   let tracksCount = 0;
@@ -2058,9 +2486,13 @@ function getTracksInfo(){
 
   return arrTracksInfo;
 }
+
 /**
- * [drawTrackInfo description]
- * @return {[type]} [description]
+ * Populates track rows in the left sequencer pane with track names, MIDI channels,
+ * GM/GS/XG instrument labels, and maps channels to tracks.
+ *
+ * @since 1.0.0
+ * @return {void}
  */
 function drawTrackInfo(){
   var arrTracksInfo = getTracksInfo();
@@ -2147,7 +2579,7 @@ function drawTrackInfo(){
 
   //setChannelsPlay
   arrChannelsPlay = [];
-  selTrackNum = "";
+
   let channels = document.getElementsByClassName("lbl_ch");
   Array.from(channels).forEach(function(item, index){
     let textCh = item.textContent.split(":");
@@ -2158,10 +2590,15 @@ function drawTrackInfo(){
   });
   synth.setChannelsPlay(arrChannelsPlay);
 }
+
 /**
- * Select Part1 Item
- * @param  {[type]} id [description]
- * @return {[type]}    [description]
+ * Highlights the selected track row, loads its program/bank settings into the synthesizer,
+ * triggers an audition note, and refreshes the active sequencer sub-panel.
+ *
+ * @since 1.0.0
+ * @async
+ * @param {number} id One-based track row index.
+ * @return {Promise<void>}
  */
 async function selTrack(id){
   var stave   = document.getElementById("stave");
@@ -2244,7 +2681,7 @@ async function selTrack(id){
     await tblTimbreGM();
     await audioNodesDiagram();
 
-    //SoundCheck
+    //SoundCheck--------------------
     synth.send([0x90+curCh,curNote,100],0);
     let interval = setTimeout(() => {
       drawVertKbd();
@@ -2257,12 +2694,10 @@ async function selTrack(id){
 
     num_pres = num_pres.split(":");
     curProg  = parseInt(num_pres[1]);
-
-    //SoundCheck
   }
   prog.value = curProg;
+
   ProgChange();
-  //--------------------------------
 
   //for create arrBadNotes
   drawVexflow();
@@ -2285,6 +2720,10 @@ async function selTrack(id){
     case "btn_export":
       document.getElementById("stave").className = "staveExport";
       openExport();
+      break;
+    case "btn_import":
+      document.getElementById("stave").className = "staveImport";
+      openImport();
       break;
     case "btn_report":
       document.getElementById("stave").className = "staveReport";
@@ -2324,20 +2763,39 @@ async function selTrack(id){
       break;
   }
 }
-function sliders_vol(id){
 
-
-  click_sliders = true;
-}
-function sliders_pan(id){
-
-
-  click_sliders = true;
-}
 /**
- * [speaker_on_off description]
- * @param  {[type]} id [description]
- * @return {[type]}    [description]
+ * Marks the track volume slider interaction flag to prevent accidental row selection.
+ *
+ * @since 1.0.0
+ *
+ * @param {string} id Volume slider DOM ID.
+ * @return {void}
+ */
+function sliders_vol(id){
+  click_sliders = true;
+}
+
+/**
+ * Marks the track pan slider interaction flag to prevent accidental row selection.
+ *
+ * @since 1.0.0
+ *
+ * @param {string} id Pan slider DOM ID.
+ * @return {void}
+ */
+function sliders_pan(id){
+  click_sliders = true;
+}
+
+/**
+ * Toggles mute/unmute state for a track's MIDI channel and updates active playback channels
+ * in the synthesizer engine.
+ *
+ * @since 1.0.0
+ *
+ * @param {string} id Speaker icon DOM ID ('speaker_N', 'speakerOn_N', or 'speakerOff_N').
+ * @return {void}
  */
 function speaker_on_off(id){
   let items1  = id.split("_");
@@ -2374,6 +2832,14 @@ function speaker_on_off(id){
 
   click_speaker = true;
 }
+
+/**
+ * Splits a single-track Type 0 MIDI event stream into separate channel-based tracks
+ * and calculates absolute playTick timestamps for each note event.
+ *
+ * @since 1.0.0
+ * @return {Array<Array<Object>>} Array of separated track event lists.
+ */
 function getTrackEventsType0(){
   let bpm = synth.getTempoBPM();
   let ppqn = synth.getPPQN();
@@ -2394,12 +2860,9 @@ function getTrackEventsType0(){
     }
   });
 
-  // arr = arr.sort((a, b) => a.channel - b.channel);
-  //  && 11 !== item.subtype && 12 !== item.subtype && 14 !== item.subtype
-
   arr = arr.filter(Boolean);
 
-  //Calculate of the playTick parameter
+  // Calculate of the playTick parameter
   arr.forEach(function(items, index){
     for(let i=0; i <= items.length-1; i++){
       let item = items[i];
@@ -2414,10 +2877,13 @@ function getTrackEventsType0(){
 
   return arr;
 }
+
 /**
- * [drawNotesSong description]
+ * Parses all MIDI tracks to extract controller automation events, renders background and
+ * active track notes onto the SVG piano roll, and builds VexFlow notation data.
  *
- * @param  {[type]} scale [description]
+ * @since 1.0.0
+ * @return {void}
  */
 function drawNotesSong(){
   var typeMidi    = synth.getTypeMidi();
@@ -2426,7 +2892,7 @@ function drawNotesSong(){
 
   svgBody.innerHTML = "";
 
-  //Build arrTracksEvents.
+  // Build arrTracksEvents.
   if(false == changedData){
     arrTracksEvents = [];
     if(0 === typeMidi){
@@ -2465,7 +2931,7 @@ function drawNotesSong(){
         if(undefined == arrSoftPedal[i]) arrSoftPedal[i] = [];
         if(undefined == arrBalance[i]) arrBalance[i] = [];
 
-        //for arrTools()------------------------
+        // for arrTools()------------------------
         if(item && 8 == item.type && 14 == item.subtype) {
           let obj = {posX:offset, param1:item.param1, param2:item.param2};
           let found = arrPitchBend[i].some(itm=>{
@@ -2632,7 +3098,7 @@ function drawNotesSong(){
       keys = [];
     }
 
-    //Преобразование массива arrMusicalPart под формат VexFlow.
+    // Converting the `arrMusicalPart` array into the VexFlow format.
     arrMusicalPart.forEach(function(item, index){
       let prm1 = [];  //notes name
       let prm2 = 0;   //notes duration
@@ -2651,6 +3117,14 @@ function drawNotesSong(){
     if(0 !== arrMusicalPart.length) arrVexFlowNotes();
   }
 }
+
+/**
+ * Quantizes grouped musical notes into measure-by-measure VexFlow EasyScore strings
+ * and inserts appropriate rest symbols for gaps between notes.
+ *
+ * @since 1.0.0
+ * @return {void}
+ */
 function arrVexFlowNotes(){
   let ppqn = synth.getPPQN();
   let minMusicalPartTick = parseInt(arrMusicalPart[0].tick);
@@ -2772,14 +3246,21 @@ function arrVexFlowNotes(){
     return rest;
   }
 }
+
 /**
- * Draw Note rect.
+ * Creates an interactive SVG element (circle for channel 10 percussion, rect for melodic notes)
+ * on the piano roll with drag-to-move, right-edge resize, and right-click delete handlers.
  *
- * @param  {[type]} ch     [description]
- * @param  {[type]} note   [description]
- * @param  {[type]} offset [description]
- * @param  {[type]} delta  [description]
- * @param  {[type]} color  [description]
+ * @since 1.0.0
+ *
+ * @param {number} ch       MIDI channel index (0–15).
+ * @param {number} note     MIDI note number (0–127).
+ * @param {number} velocity Note-on velocity (0–127).
+ * @param {number} offset   Horizontal start position in pixels.
+ * @param {number} delta    Note duration width in pixels.
+ * @param {string} color    SVG fill color string.
+ * @param {number} [pos_Y]  Optional explicit vertical Y coordinate in pixels.
+ * @return {void}
  */
 function drawNote(ch, note, velocity, offset, delta, color, pos_Y){
   let ppqn = synth.getPPQN();
@@ -2796,7 +3277,7 @@ function drawNote(ch, note, velocity, offset, delta, color, pos_Y){
     }
 
     if (posY === undefined || posY === null) {
-      throw new Error(`Не удалось определить координату posY для ноты: ${note}`+' offset:' + offset + ' delta:' + delta);
+      throw new Error(`Unable to determine posY coordinate for note: ${note}`+' offset:' + offset + ' delta:' + delta);
     }
 
     let numTrk;
@@ -2962,7 +3443,7 @@ function drawNote(ch, note, velocity, offset, delta, color, pos_Y){
     stave.className = "staveErrors";
     let strHead = document.getElementById("stave").querySelector('#err_note');
     if(strHead){
-      // Вставка очередной ошибки
+      // Inserting another error
       let errNote = document.createElement("p");
       errNote.setAttribute("style", "margin:0;");
       errNote.innerHTML = error.message;
@@ -2987,11 +3468,15 @@ function drawNote(ch, note, velocity, offset, delta, color, pos_Y){
     return;
   }
 }
+
 /**
- * InsertNote - use right mouse key
- * Insert selNoteStorage note from localStorage - use Alt key + right mouse key
+ * Inserts a new note at the clicked piano roll grid coordinate, or pastes a previously
+ * copied group of notes from localStorage when the Alt key is held.
  *
- * @return {[type]} [description]
+ * @since 1.0.0
+ *
+ * @param {MouseEvent} e SVG canvas contextmenu event object.
+ * @return {void}
  */
 function insertNote(e){
   let ppqn  = synth.getPPQN();
@@ -3013,7 +3498,7 @@ function insertNote(e){
   if("" === curCh || "" === selTrackNum)return;
 
   if(true == e.altKey){
-    //Insert selNoteStorage note from localStorage
+    // Insert selNoteStorage note from localStorage
     let selNoteStorage = JSON.parse(localStorage.getItem("selNoteStorage"));
 
     let parser = new DOMParser();
@@ -3035,7 +3520,7 @@ function insertNote(e){
       }
     }
 
-    //Definition of minX minY reference point
+    // Definition of minX minY reference point
     let minX =("rect" == selNoteStorage[0].tagName) ?selNoteStorage[0].getAttribute("x") :selNoteStorage[0].getAttribute("cx");
     minX = parseInt(minX);
     let minY =("rect" == selNoteStorage[0].tagName) ?selNoteStorage[0].getAttribute("y") :selNoteStorage[0].getAttribute("cy");
@@ -3063,7 +3548,7 @@ function insertNote(e){
     let deltaY = posY - minY;  //posY - position of cursor //minY - min value "y"/"cy" //deltaY - aprox coord to cursor posY
     let valX;
     let valY;
-    //Bringing notes coordinates to a reference point
+    // Bringing notes coordinates to a reference point
     selNoteStorage.forEach(function(item, idx){
       if(("rect" == item.tagName)){
         valX = parseInt(item.getAttribute("x"));
@@ -3081,7 +3566,7 @@ function insertNote(e){
         valY += deltaY;
         item.setAttribute("cy", valY);
       }
-      //note number determination
+      // Note number determination
       for(let i=0; i < arrNotesTrack.length; i++){
         if( arrNotesTrack[i] <= valY && valY < arrNotesTrack[i+1]){
           noteNum = arrNotesTrack.length-i;
@@ -3130,7 +3615,7 @@ function insertNote(e){
       break;
     }
   }
-  //update posX position
+  // Update posX position
   let chunk = posX%(Math.round(ppqn/4/12));
   let velocity = "60";
   posX = posX - chunk;
@@ -3139,6 +3624,15 @@ function insertNote(e){
   if(undefined !== noteNum) drawNote(curCh, noteNum, velocity, posX, delta, color, posY);
 
 }
+
+/**
+ * Returns the viewport-relative bounding rectangle dimensions and coordinates for a DOM element.
+ *
+ * @since 1.0.0
+ *
+ * @param {Element} element Target DOM or SVG element.
+ * @return {{left: number, top: number, width: number, height: number}} Element bounding metrics.
+ */
 function getCoords(element){
   let box = element.getBoundingClientRect();
   return {
@@ -3148,10 +3642,15 @@ function getCoords(element){
     height: box.height,
   }
 }
+
 /**
- * [durationNote description]
- * @param  {integer} lengthNote [description]
- * @return {array}   duration   [description]
+ * Quantizes a raw MIDI tick duration into a standard VexFlow rhythmic notation code
+ * (e.g., 'w', '2.', '4', '8', '16', '32').
+ *
+ * @since 1.0.0
+ *
+ * @param {number} lengthNote Note duration in MIDI ticks.
+ * @return {string|undefined} VexFlow duration string.
  */
 function durationNote(lengthNote){
   let ppqn = synth.getPPQN();
@@ -3159,7 +3658,7 @@ function durationNote(lengthNote){
   let deltaL = 0;
   let deltaR = 0;
 
-  //подгонка lengthNote к длине бита.
+  // Adjusting lengthNote to the bit length.
   if(ppqn*4 <= lengthNote){
     let ties = Math.round(lengthNote / (ppqn*4));
     durationNote = (1 == ties) ?"w" : ties+"w";
@@ -3234,10 +3733,15 @@ function durationNote(lengthNote){
 
   return durationNote;
 }
+
 /**
- * [btnScale description]
- * @param  {[type]} id [description]
- * @return {[type]}    [description]
+ * Adjusts the horizontal zoom factor of the sequencer piano roll (0.25x to 4x)
+ * and redraws the grid, timeline ruler, notes, and active controller tools.
+ *
+ * @since 1.0.0
+ *
+ * @param {string} id Zoom button DOM ID ('scale+', 'scale0', or 'scale-').
+ * @return {void}
  */
 function btnScale(id){
   let div_scale = document.getElementById(id);
@@ -3261,8 +3765,13 @@ function btnScale(id){
   drawNotesSong();
   if("btn_tools" == pressBtn)drawTools(btnTool);
 }
+
 /**
- * [viewHelp description]
+ * Renders the built-in sequencer reference tables (toolbar buttons, mouse editing shortcuts,
+ * MIDI CC tools, and SoundFont setup instructions) inside the stave container.
+ *
+ * @since 1.0.0
+ * @return {void}
  */
 function viewHelp(){
   let div  = document.getElementById("stave");
@@ -3307,9 +3816,17 @@ function viewHelp(){
   let td3_1 = document.createElement("td");
   td3_1.innerHTML = "Export";
   let td3_2 = document.createElement("td");
-  td3_2.innerHTML = "Export MIDI file to selected audio format.<br>Check the availability credits for your <b>Master API key</b> at: <a href='https://account.api2convert.com/user/apikeys' target='_blank'>api2convert.com</a><br>For reference: 1 minute of converting a MIDI file to audio format costs 1 credit.";
+  td3_2.innerHTML = "Export MIDI file to selected audio format.<br>1.Register on the website <a href='https://account.api2convert.com/user/apikeys' target='_blank'>API2Convert.com</a><br>2.Save the received Master API key in the LiteWebSynth settings (Setting button)<br>3.Check the availability credits for your <b>Master API key</b><br>For reference: 1 minute of converting a MIDI file to audio format costs 1 credit.";
   row3.appendChild(td3_1); row3.appendChild(td3_2);
   tblHelp.appendChild(row3);
+
+  let row49 = document.createElement("tr");
+  let td49_1 = document.createElement("td");
+  td49_1.innerHTML = "Import";
+  let td49_2 = document.createElement("td");
+  td49_2.innerHTML = "Import audio file (WAV or MP3) to MIDI format.<br>For more details, see the documentation for this Synthesizer.<br>To call up the documentation, press the Doc button on the front panel of the Synthesizer.";
+  row49.appendChild(td49_1); row49.appendChild(td49_2);
+  tblHelp.appendChild(row49);
 
   let row4 = document.createElement("tr");
   let td4_1 = document.createElement("td");
@@ -3379,7 +3896,7 @@ function viewHelp(){
   let td12_1 = document.createElement("td");
   td12_1.innerHTML = "Setting";
   let td12_2 = document.createElement("td");
-  td12_2.innerHTML = "Save a list of SoundFonts for use by the synthesizer.<br>Saving API key for converting midi to audio format.";
+  td12_2.innerHTML = "Save a list of SoundFonts for use by the synthesizer.<br>Saving API key for converting midi file to audio format.<br>Saving Access Token for converting audio file to midi format.";
   row12.appendChild(td12_1); row12.appendChild(td12_2);
   tblHelp.appendChild(row12);
 
@@ -3682,8 +4199,6 @@ function viewHelp(){
   row43.appendChild(td43_1); row43.appendChild(td43_2); row43.appendChild(td43_3);
   tblHelpTools.appendChild(row43);
 
-
-
   let tblCommonCtrl = document.createElement("table");
   tblCommonCtrl.id = "tbl_common_ctrl";
 
@@ -3715,11 +4230,28 @@ function viewHelp(){
   row46.appendChild(td46_1); row46.appendChild(td46_2);
   tblCommonCtrl.appendChild(row46);
 
+  let row50 = document.createElement("tr");
+  let td50_1 = document.createElement("td");
+  td50_1.innerHTML = "Recommended procedure for <br>preparing the LiteWebSynth <br>synthesizer for operation";
+  td50_1.setAttribute("style","width:80px;");
+  let td50_2 = document.createElement("td");
+  td50_2.innerHTML = "1. Set up access to your soundFonts of GS and XG standards.<br>2. If you don't have *.sf2 files, download them from the developer's website of LiteWebSynth <a href='https://adminkov.bcr.by/support/' target='_blank'>download sf2</a> files<br>3. Unzip them into a separate directory.<br>4. Click button <b>Setting</b> into Sequencer. In the Sound Fonts GS and Sound Fonts XG <br>table, use the button <b>Add item</b> -to add each soundFonts to its own table.<br>4. Mark them with a mouse click and press the button <b>Save Setting</b><br>5. Your sf2 will have the status - local. The administrator of the website where the LiteWebSynth plugin is installed can offer you their soundFonts. In this case, they will have the status - remote.";
+  td50_2.setAttribute("style","width:80px;");
+  row50.appendChild(td50_1); row50.appendChild(td50_2);
+  tblCommonCtrl.appendChild(row50);
+
 
   div.appendChild(tblHelp);
   div.appendChild(tblHelpTools);
   div.appendChild(tblCommonCtrl);
 }
+
+/**
+ * Inserts a new empty MIDI track before the currently selected track and reloads the sequencer.
+ *
+ * @since 1.0.0
+ * @return {void}
+ */
 function addTrack(){
 
   btnTool = "";
@@ -3730,6 +4262,13 @@ function addTrack(){
   synth.loadMIDI(src);
   Sequencer();
 }
+
+/**
+ * Deletes the currently selected MIDI track from the SMF structure and reloads the sequencer.
+ *
+ * @since 1.0.0
+ * @return {void}
+ */
 function delTrack(){
 
   btnTool = "";
@@ -3740,9 +4279,803 @@ function delTrack(){
   synth.loadMIDI(src);
   Sequencer();
 }
+
 /**
- * Sends a request to the conversion server
- * Get master API key: https://account.api2convert.com/user/apikeys
+ * Dynamically imports the Spotify Basic Pitch inference module and resolves the TensorFlow model weights.
+ *
+ * @since 1.1.2
+ * @async
+ * @param {string} modelJsonUrl URL to the Basic Pitch model.json manifest.
+ * @return {Promise<Object>} Initialized BasicPitch model instance.
+ */
+async function initializePitchEngine(modelJsonUrl) {
+  console.log("Loading AI models...");
+
+  const { BasicPitch: BasicPitchClass } = await import('./spotify/inference.js');
+
+  console.log("Loading and parsing AI model weights");
+  const bpInstance = new BasicPitchClass(modelJsonUrl);
+
+  // CRITICAL STEP: Wait for the Spotify model's internal promise to fully resolve!
+  if (bpInstance.model && typeof bpInstance.model.then === 'function') {
+    bpInstance.model = await bpInstance.model;
+  }
+
+  return bpInstance;
+}
+
+/**
+ * Resamples and downmixes an AudioBuffer to a 22,050 Hz mono AudioBuffer using OfflineAudioContext,
+ * optionally isolating a specific channel for stereo transcription.
+ *
+ * @since 1.1.2
+ * @async
+ * @param {AudioBuffer} inputBuffer    Source decoded audio buffer.
+ * @param {number|null} [channelIndex] Optional channel index (0 for left, 1 for right) to isolate.
+ * @return {Promise<AudioBuffer>} Resampled 22,050 Hz mono AudioBuffer.
+ */
+async function fastConvertToMono22050(inputBuffer, channelIndex = null) {
+  const targetSampleRate = 22050; // A strict standard for the Basic Pitch model
+
+  // 1. We calculate the length of the new buffer in samples based on the duration of the sound.
+  const numberOfChannels = 1; // Нам нужен ровно 1 канал (моно)
+  const totalSamples = Math.ceil(inputBuffer.duration * targetSampleRate);
+
+  // 2. Creating a background audio context for rapid in-memory rendering.
+  const offlineCtx = new OfflineAudioContext(
+    numberOfChannels,
+    totalSamples,
+    targetSampleRate
+  );
+
+  // 3. We create a virtual sound source and pass our source buffer to it.
+  const bufferSource = offlineCtx.createBufferSource();
+  bufferSource.buffer = inputBuffer;
+
+  // 4. If a specific channel is specified (stereo mode), we isolate it.
+  if (channelIndex !== null && inputBuffer.numberOfChannels >= 2) {
+    // Creating a channel separation node.
+    const splitter = offlineCtx.createChannelSplitter(inputBuffer.numberOfChannels);
+    // Create a union node in mono.
+    const merger = offlineCtx.createChannelMerger(1);
+
+    // Connect the source to the splitter.
+    bufferSource.connect(splitter);
+    // Take the desired channel (channelIndex) and connect it to the single input of the mono mixer.
+    splitter.connect(merger, channelIndex, 0);
+    // We are sending a clean, isolated channel for final rendering.
+    merger.connect(offlineCtx.destination);
+  } else {
+    // If the file is mono or no channel is specified, the standard mixing scheme is used.
+    bufferSource.connect(offlineCtx.destination);
+  }
+
+  // 5. We initiate playback within a virtual context
+  bufferSource.start(0);
+
+  // 6. We perform instantaneous background rendering and return the finished mono buffer.
+  return await offlineCtx.startRendering();
+}
+
+/**
+ * Reads a local WAV or MP3 File object into memory and decodes it via Web Audio API.
+ *
+ * @since 1.1.2
+ * @async
+ * @param {File} fileObject Local audio file selected by the user.
+ * @return {Promise<AudioBuffer>} Decoded AudioBuffer.
+ */
+async function loadAndDecodeAudio(fileObject) {
+  if (!fileObject || !(fileObject instanceof File)) {
+    throw new Error("No valid file provided for conversion");
+  }
+
+  logImportMessage(`Reading a local file: ${fileObject.name}...`, "info");
+
+  // 1. Fast reading of a file from the hard drive into an ArrayBuffer
+  const arrayBuffer = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error("Error reading a local file from the disk"));
+    reader.readAsArrayBuffer(fileObject);
+  });
+
+  logImportMessage("Decoding audio data in browser...", "info");
+
+  // 2. Hardware decoding (MP3, WAV, etc.) into an AudioBuffer
+  const audioCtx = window.audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+  return await audioCtx.decodeAudioData(arrayBuffer);
+}
+
+/**
+ * Splits a long AudioBuffer into fixed-duration chunks to prevent memory exhaustion during AI inference.
+ *
+ * @since 1.1.2
+ *
+ * @param {AudioBuffer} fullBuffer       Complete decoded audio buffer.
+ * @param {number}      chunkDurationSec Maximum duration of each chunk in seconds.
+ * @return {Array<AudioBuffer>} Array of sliced AudioBuffer chunks.
+ */
+function splitBufferIntoChunks(fullBuffer, chunkDurationSec) {
+  const sampleRate = fullBuffer.sampleRate;
+  const numberOfChannels = fullBuffer.numberOfChannels;
+  const totalSamples = fullBuffer.length;
+
+  // Calculating how many samples a single chunk can hold
+  const samplesPerChunk = Math.floor(chunkDurationSec * sampleRate);
+
+  const chunks = [];
+  let currentOffset = 0;
+
+  // We slice the buffer in a loop until we reach the end of the track.
+  while (currentOffset < totalSamples) {
+    // Determine the length of the current piece (the last chunk may be shorter than the others).
+    const remainingSamples = totalSamples - currentOffset;
+    const chunkLength = Math.min(samplesPerChunk, remainingSamples);
+
+    // Create a new empty virtual audio buffer for the current chunk.
+    const audioCtx = window.audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const chunkBuffer = audioCtx.createBuffer(numberOfChannels, chunkLength, sampleRate);
+
+    // Copying data for each audio channel without manually sorting through bytes
+    for (let channel = 0; channel < numberOfChannels; channel++) {
+      const channelData = chunkBuffer.getChannelData(channel);
+      fullBuffer.copyFromChannel(channelData, channel, currentOffset);
+    }
+
+    chunks.push(chunkBuffer);
+    currentOffset += chunkLength;
+  }
+
+  logImportMessage(`File has been split into ${chunks.length} chunk(s).`, "info");
+  return chunks;
+}
+
+/**
+ * Averages frame, onset, and contour probability matrices from left and right stereo channels.
+ *
+ * @since 1.1.2
+ *
+ * @param {Object} outLeft  Basic Pitch inference output matrices for the left channel.
+ * @param {Object} outRight Basic Pitch inference output matrices for the right channel.
+ * @return {Object} Merged probability matrices.
+ */
+function mergeModelOutputs(outLeft, outRight) {
+  const merged = {};
+  const keys = ['frames', 'onsets', 'contours'];
+
+  keys.forEach(key => {
+    if (!outLeft[key] || !outRight[key]) return;
+
+    const leftMatrix = outLeft[key];
+    const rightMatrix = outRight[key];
+
+    // In Basic Pitch, the matrices are two-dimensional—[time][note]—or consist of one-dimensional arrays of frames.
+    // We need to create an identical structure and average the probabilities.
+    if (Array.isArray(leftMatrix)) {
+      merged[key] = leftMatrix.map((row, i) => {
+        if (row instanceof Float32Array) {
+          const newRow = new Float32Array(row.length);
+          for (let j = 0; j < row.length; j++) {
+            // Arithmetic mean of the neural network's confidence
+            newRow[j] = (row[j] + rightMatrix[i][j]) / 2;
+          }
+          return newRow;
+        }
+        return row;
+      });
+    }
+  });
+
+  return merged;
+}
+
+/**
+ * Procedurally composes a 90-bar multi-track MIDI song (verse-chorus ABABAB structure with fade-out)
+ * based on selected musical style and active instrument tracks, and provides a download link.
+ *
+ * @since 1.1.2
+ * @async
+ * @param {string} selectedStyle    Musical genre preset ('classic', 'rock', 'pop', or 'folk').
+ * @param {string} inferenceMode    Note density step mode ('fast' or 'hq').
+ * @param {string} separationEngine Bassline articulation variation identifier.
+ * @param {Object} targetTracks     Map of enabled track flags ({vocals, bass, keyboards, drums}).
+ * @return {Promise<void>}
+ */
+async function runAiMusicComposer(selectedStyle, inferenceMode, separationEngine, targetTracks) {
+  try {
+    const style = selectedStyle || "classic";
+    const mode = inferenceMode || "hq";
+    const engine = separationEngine || "htdemucs";
+
+    const activeTracks = {
+      vocals: targetTracks?.vocals ?? true,
+      bass: targetTracks?.bass ?? true,
+      keyboards: targetTracks?.keyboards ?? true,
+      drums: targetTracks?.drums ?? true
+    };
+
+    const progressDiv = document.getElementById("progressDivAudio");
+    const progressBar = document.getElementById("progressBarAudio");
+    const percentTxt = document.getElementById("percentAudio");
+    const percentFilledTxt = document.getElementById("percentAudio-filled");
+
+    if (progressDiv) progressDiv.style.visibility = "visible";
+    logImportMessage(`AI Composing Song ...`, "info");
+    logImportMessage(`AI Verse-Chorus Structure...`, "info");
+
+    const ppqn = 480;
+    const smf = new JZZ.MIDI.SMF(1, ppqn); // Format 1
+    const trk0 = new JZZ.MIDI.SMF.MTrk();
+    smf.push(trk0);
+
+    if (typeof trk0.smfSeqName === "function") {
+        trk0.smfSeqName(`LiteWebSynth AI Song - ${style.toUpperCase()}`);
+    }
+
+    const currentYear = new Date().getFullYear();
+    if (typeof trk0.smfCopyright === "function") {
+      trk0.smfCopyright(`(C) ${currentYear} Created by AI`);
+    }
+
+    if (typeof trk0.smfTimeSignature === "function") {
+      trk0.smfTimeSignature(4, 4);
+    }
+
+    let bpm = 120;
+    if (style === "rock" || style === "pop") bpm = 140;
+    else if (style === "classic" || style === "folk") bpm = 120;
+
+    const mpqn = Math.round(60000000 / bpm);
+    trk0.smfTempo(mpqn);
+
+    const trackObjects = {};
+    let scale = new Array(0, 2, 4, 5, 7, 9, 11);
+    let rootNote = 60;
+    let patchKeys = 0, patchBass = 32, patchLead = 54;
+
+    if (style === "classic") {
+      scale = new Array(0, 2, 3, 5, 7, 8, 11); rootNote = 57;
+      patchKeys = 0; patchBass = 42; patchLead = 40;
+    } else if (style === "rock") {
+      scale = new Array(0, 3, 5, 7, 10); rootNote = 52;
+      patchKeys = 18; patchBass = 34; patchLead = 19;
+    } else if (style === "pop") {
+      scale = new Array(0, 2, 4, 5, 7, 9, 11); rootNote = 60;
+      patchKeys = 81; patchBass = 38; patchLead = 80;
+    } else if (style === "folk") {
+      scale = new Array(0, 2, 4, 7, 9); rootNote = 55;
+      patchKeys = 24; patchBass = 32; patchLead = 73;
+    }
+
+    if (activeTracks.keyboards) {
+      trackObjects.keyboards = new JZZ.MIDI.SMF.MTrk();
+      smf.push(trackObjects.keyboards);
+      trackObjects.keyboards.ch(0).program(patchKeys);
+    }
+    if (activeTracks.bass) {
+      trackObjects.bass = new JZZ.MIDI.SMF.MTrk();
+      smf.push(trackObjects.bass);
+      trackObjects.bass.ch(1).program(patchBass);
+    }
+    if (activeTracks.vocals) {
+      trackObjects.vocals = new JZZ.MIDI.SMF.MTrk();
+      smf.push(trackObjects.vocals);
+      trackObjects.vocals.ch(2).program(patchLead);
+    }
+    if (activeTracks.drums) {
+      trackObjects.drums = new JZZ.MIDI.SMF.MTrk();
+      smf.push(trackObjects.drums);
+      trackObjects.drums.ch(9).program(0);
+    }
+
+    const totalBars = 90;
+    const totalBeats = totalBars * 4;
+    const beatStep = (mode === "fast") ? 2 : 1;
+    let currentTick = 0;
+
+    const verseProgression = new Array(0, 5, 3, 4).sort(() => Math.random() - 0.5);
+    const chorusProgression = new Array(3, 4, 0, 5).sort(() => Math.random() - 0.5);
+
+    const chorusMelodyPattern = new Array();
+    for(let i = 0; i < 16; i++) {
+        chorusMelodyPattern.push(scale[Math.floor(Math.random() * scale.length)]);
+    }
+    // --- MUSICAL FORM GENERATION CYCLE (90 BARS: VERSE / CHORUS) ---
+    for (let beat = 0; beat < totalBeats; beat += beatStep) {
+
+      // Dynamically update your progress bar in the UI
+      let pct = Math.floor((beat / totalBeats) * 100);
+      if (progressBar) progressBar.value = pct;
+      if (percentTxt) percentTxt.innerHTML = `Processed: ${pct}%`;
+      if (percentFilledTxt) percentFilledTxt.innerHTML = `Processed: ${pct}%`;
+      if (progressDiv) progressDiv.style.setProperty('--p', pct + '%');
+
+      // Calculate the current beat (from 0 to 89)
+      let currentBar = Math.floor(beat / 4);
+
+      // We determine the musical form of the song (an ABABAB alternation, with each section lasting 15 bars)
+      let isChorus = false;
+      if ((currentBar >= 15 && currentBar < 30) ||
+          (currentBar >= 45 && currentBar < 60) ||
+          (currentBar >= 75 && currentBar < 90)) {
+          isChorus = true;
+      }
+
+      // Choosing a chord progression based on the section of the song.
+      let currentProg = isChorus ? chorusProgression : verseProgression;
+      let chordIdx = currentProg[Math.floor(beat / 4) % currentProg.length];
+      let chordRoot = rootNote + scale[chordIdx % scale.length];
+
+      // 1. KEYBOARDS TRACK (Harmonic texture)
+      if (activeTracks.keyboards && trackObjects.keyboards) {
+        let n1 = chordRoot;
+        let n2 = chordRoot + (style === "classic" || style === "rock" ? 3 : 4);
+        let n3 = chordRoot + 7;
+        let duration = ppqn * beatStep - 20;
+
+        let keysVelocity = isChorus ? 88 : 72;
+
+        trackObjects.keyboards.tick(currentTick).ch(0).noteOn(n1, keysVelocity).noteOn(n2, keysVelocity - 4).noteOn(n3, keysVelocity - 2);
+        trackObjects.keyboards.tick(currentTick + duration).ch(0).noteOff(n1).noteOff(n2).noteOff(n3);
+      }
+
+      // 2. BASS TRACK (Bass foundation)
+      if (activeTracks.bass && trackObjects.bass) {
+        let bassNote = chordRoot - 12;
+        let duration = ppqn * beatStep - 10;
+
+        if (isChorus) {
+          if (beat % 2 === 1) bassNote += 7; // A leap of a fifth in the chorus
+          trackObjects.bass.tick(currentTick).ch(1).noteOn(bassNote, 100);
+        } else {
+          if (engine === "kim_vocal_2" && beat % 2 === 1) bassNote += 5;
+          trackObjects.bass.tick(currentTick).ch(1).noteOn(bassNote, 85);
+        }
+        trackObjects.bass.tick(currentTick + duration).ch(1).noteOff(bassNote);
+      }
+
+      // 3. VOCALS / LEAD TRACK (Requirement: "Liveliness" and melodic structure)
+      if (activeTracks.vocals && trackObjects.vocals) {
+        if (isChorus) {
+          // CHORUS STRUCTURE: Uses a strict, fixed pattern of notes (a hook)
+          let patternIdx = beat % chorusMelodyPattern.length;
+          let leadNote = rootNote + 12 + chorusMelodyPattern[patternIdx];
+          let duration = ppqn * 0.5 - 15;
+
+          trackObjects.vocals.tick(currentTick).ch(2).noteOn(leadNote, 95);
+          trackObjects.vocals.tick(currentTick + duration).ch(2).noteOff(leadNote);
+
+          let leadNote2 = rootNote + 12 + chorusMelodyPattern[(patternIdx + 1) % chorusMelodyPattern.length];
+          trackObjects.vocals.tick(currentTick + (ppqn * 0.5)).ch(2).noteOn(leadNote2, 90);
+          trackObjects.vocals.tick(currentTick + (ppqn * 0.5) + duration).ch(2).noteOff(leadNote2);
+        } else {
+          // VERSE PATTERN: A genuine "spark of life," an improvisational quality
+          let randomType = Math.random();
+          if (randomType > 0.4) {
+            let randomOffset = scale[Math.floor(Math.random() * scale.length)];
+            let leadNote = rootNote + 12 + randomOffset;
+            let randomVelocity = Math.floor(Math.random() * (85 - 70 + 1)) + 70;
+            let duration = ppqn - 30;
+
+            trackObjects.vocals.tick(currentTick).ch(2).noteOn(leadNote, randomVelocity);
+            trackObjects.vocals.tick(currentTick + duration).ch(2).noteOff(leadNote);
+          }
+        }
+      }
+
+      // 4. DRUMS TRACK (Drum arrangement on channel 10)
+      if (activeTracks.drums && trackObjects.drums) {
+        let currentBeatInBar = beat % 4;
+
+        if (currentBeatInBar === 0) {
+          trackObjects.drums.tick(currentTick).ch(9).noteOn(36, 105);
+          trackObjects.drums.tick(currentTick + 120).ch(9).noteOff(36);
+        } else if (currentBeatInBar === 2) {
+          trackObjects.drums.tick(currentTick).ch(9).noteOn(38, 95);
+          trackObjects.drums.tick(currentTick + 120).ch(9).noteOff(38);
+        }
+
+        if (isChorus && (style === "rock" || style === "pop" || style === "folk")) {
+          trackObjects.drums.tick(currentTick).ch(9).noteOn(42, 75);
+          trackObjects.drums.tick(currentTick + 60).ch(9).noteOff(42);
+
+          trackObjects.drums.tick(currentTick + (ppqn * 0.5)).ch(9).noteOn(42, 65);
+          trackObjects.drums.tick(currentTick + (ppqn * 0.5) + 60).ch(9).noteOff(42);
+        } else if (!isChorus && (style === "rock" || style === "pop")) {
+          trackObjects.drums.tick(currentTick).ch(9).noteOn(42, 60);
+          trackObjects.drums.tick(currentTick + 60).ch(9).noteOff(42);
+        }
+      }
+
+      // Move the time pointer forward by a specified grid step.
+      currentTick += ppqn * beatStep;
+
+      // Offloading the WordPress browser execution thread
+      if (beat % 16 === 0) {
+        await new Promise(resolve => requestAnimationFrame(resolve));
+      }
+    }
+    // --- ARTISTIC FINALE: A 2-bar studio fade-out following 90 bars of the song ---
+    if (activeTracks.keyboards && trackObjects.keyboards) {
+      let fn1 = rootNote;
+      let fn2 = rootNote + (style === "classic" || style === "rock" ? 3 : 4);
+      let fn3 = rootNote + 7;
+
+      let fadeSteps = 8;
+      let fadeDuration = (ppqn * 8) / fadeSteps;
+
+      for (let step = 0; step < fadeSteps; step++) {
+        let currentVelocity = Math.floor(80 * (1 - step / fadeSteps));
+        let stepTick = currentTick + (step * fadeDuration);
+
+        if (currentVelocity > 10) {
+          trackObjects.keyboards.tick(stepTick).ch(0).noteOn(fn1, currentVelocity).noteOn(fn2, currentVelocity).noteOn(fn3, currentVelocity);
+        } else {
+          trackObjects.keyboards.tick(stepTick).ch(0).noteOff(fn1).noteOff(fn2).noteOff(fn3);
+        }
+      }
+
+      if (activeTracks.bass && trackObjects.bass) {
+        trackObjects.bass.tick(currentTick).ch(1).noteOn(rootNote - 12, 45);
+        trackObjects.bass.tick(currentTick + (ppqn * 8) - 20).ch(1).noteOff(rootNote - 12);
+      }
+
+      currentTick += ppqn * 8; // Moving the timeline to the finale
+    }
+
+    // --- CLOSING DYNAMIC TRACKS AND EXPORTING TO A SYNTHESIZER ---
+    trk0.tick(currentTick).smfEndOfTrack();
+
+    if (activeTracks.keyboards && trackObjects.keyboards) trackObjects.keyboards.tick(currentTick).smfEndOfTrack();
+    if (activeTracks.bass && trackObjects.bass) trackObjects.bass.tick(currentTick).smfEndOfTrack();
+    if (activeTracks.vocals && trackObjects.vocals) trackObjects.vocals.tick(currentTick).smfEndOfTrack();
+    if (activeTracks.drums && trackObjects.drums) trackObjects.drums.tick(currentTick).smfEndOfTrack();
+
+    const midiDump = smf.dump();
+
+    let binary = "";
+    for (let i = 0; i < midiDump.length; i++) {
+      binary += String.fromCharCode(midiDump.charCodeAt(i));
+    }
+    const base64Midi = window.btoa(binary);
+    const dataUri = 'data:audio/midi;base64,' + base64Midi;
+
+    logImportMessage("AI Generation complete.", "success");
+    logImportMessage("AI Formatted as Song.", "success");
+
+    // RENDERING A DOWNLOAD LINK WITH A DIALOG BOX ("Save As")
+    const messagesContainer = document.getElementById("messagesImportAudio");
+    if (messagesContainer) {
+      const fileName = `lws_ai_${style}_song.mid`;
+
+      const downloadContainer = document.createElement("div");
+      downloadContainer.id = "lws-download-container";
+      downloadContainer.setAttribute("style", "text-align: center; margin: 8px 0 8px 0; font-size:14px;");
+
+      downloadContainer.innerHTML = `
+        <a href="#" id="lws-ai-download-link" style="color: #0066cc; text-decoration: underline; font-weight: normal;">
+         download: "${fileName}"
+        </a>
+      `;
+
+      const oldContainer = document.getElementById("lws-download-container");
+      if (oldContainer) oldContainer.remove();
+
+      messagesContainer.appendChild(downloadContainer);
+
+      // Attach an asynchronous click event
+      document.getElementById("lws-ai-download-link").addEventListener("click", async (e) => {
+        e.preventDefault();
+
+        const byteCharacters = window.atob(base64Midi);
+        const byteNumbers = new Array(byteCharacters.length);
+        for (let i = 0; i < byteCharacters.length; i++) {
+          byteNumbers[i] = byteCharacters.charCodeAt(i);
+        }
+        const byteArray = new Uint8Array(byteNumbers);
+        const midiBlob = new Blob([byteArray], { type: "audio/midi" });
+
+        const success = await lwsSaveBlobToFile(midiBlob, fileName);
+        if (success) {
+          logImportMessage("Song saved successfully!", "success");
+        }
+      });
+    }
+
+    if (progressBar) progressBar.value = 100;
+    setTimeout(() => {
+      if (progressDiv) progressDiv.style.visibility = "hidden";
+    }, 1000);
+
+  } catch (error) {
+    console.error("AI Music Composer Error: ", error);
+    logImportMessage(`AI Error: ${error.message}`, "error");
+    let pDiv = document.getElementById("progressDivAudio");
+    if (pDiv) pDiv.style.visibility = "hidden";
+  }
+}
+
+/**
+ * Orchestrates local WAV/MP3-to-MIDI transcription via Basic Pitch (or delegates to AI composition
+ * when 'Created by AI' is checked) and builds a downloadable Type 1 multi-track MIDI file.
+ *
+ * @since 1.1.2
+ * @async
+ * @return {Promise<void>}
+ */
+async function audioConvert() {
+  // === AI ENTERS THE STAGE (Preference gathering and generation) ===
+  let aiCheckbox = document.getElementById('chb_ai_gen');
+  if (aiCheckbox && aiCheckbox.checked) {
+      // 1. Assembling the selected style of music (radio buttons)
+      let selectedStyle = document.querySelector("input[name='lws_preset']:checked")?.value || "classic";
+
+      // 2. Configuring the inference mode (Monophonic / Polyphonic)
+      let inferenceMode = document.querySelector("input[name='inferenceMode']:checked")?.value || "Monophonic";
+
+      // 3. Selecting the segmentation engine type (Fast / HQ)
+      let separationEngine = document.querySelector("input[name='separationEngine']:checked")?.value || "Fast";
+
+      // 4. Compiling a map of active target tracks
+      let targetTracks = {
+          Vocals: document.getElementById("targetTrack1")?.checked || false,
+          Bass: document.getElementById("targetTrack2")?.checked || false,
+          Keyboards: document.getElementById("targetTrack3")?.checked || false,
+          Drums: document.getElementById("targetTrack4")?.checked || false
+      };
+
+      // If nothing at all is selected, we activate Keyboards by default.
+      if (!targetTracks.Vocals && !targetTracks.Bass && !targetTracks.Keyboards && !targetTracks.Drums) {
+          targetTracks.Keyboards = true;
+      }
+
+      document.getElementById("messagesImportAudio").innerHTML = "";
+      document.getElementById("progressDivAudio").style.visibility = "visible";
+      logImportMessage(`AI: Initialize composer. Style [${selectedStyle.toUpperCase()}]...`, "info");
+
+      // Launching the generator while passing all collected interface parameters
+      await runAiMusicComposer(selectedStyle, inferenceMode, separationEngine, targetTracks);
+      return; // We completely block interaction with standard files.
+  }
+  // ========================================================
+
+  let audioMidiParams = {
+    onsetThreshold: parseFloat(document.getElementById('lws-onset').value),
+    frameThreshold: parseFloat(document.getElementById('lws-frame').value),
+    minimumNoteLengthMs: parseInt(document.getElementById('lws-len').value, 10),
+    velocityGate: parseFloat(document.getElementById('lws-gate').value),
+    minNoteHz: parseFloat(document.getElementById('lws-lcut').value),
+    maxNoteHz: parseFloat(document.getElementById('lws-hcut').value)
+  };
+
+  try {
+    // 1. Checking for the presence of a selected file in the input
+    let fileInput = document.getElementById("lws-file-input");
+    if (!fileInput || fileInput.files.length === 0) {
+      alert("Please select audio file first.");
+      return;
+    }
+
+    document.getElementById("messagesImportAudio").innerHTML = "";
+    document.getElementById("progressDivAudio").style.visibility = "visible";
+
+    // Retrieving a local file
+    let fileToConvert = fileInput.files[0];
+    logImportMessage(`Start file conversion: ${fileToConvert.name}...`, "info");
+
+    let originalFileName = fileToConvert.name.replace(/\.[^/.]+$/, "");
+    let outputMidiName = `${originalFileName}.mid`;
+
+    let progressBar = document.getElementById("progressBarAudio");
+
+    // 3. Decoding a local file into an AudioBuffer
+    let fullAudioBuffer = await loadAndDecodeAudio(fileToConvert);
+
+    // 4. Split a large audio file into 3-minute chunks (180 seconds)
+    let chunks = splitBufferIntoChunks(fullAudioBuffer, 180);
+    let allMidiNotes = [];
+
+    let userMinLenInFrames = Math.round(audioMidiParams.minimumNoteLengthMs / 11.6);
+
+    // We import BOTH functions simultaneously from your local toMidi.js
+    let { outputToNotesPoly, noteFramesToTime } = await import('./spotify/toMidi.js');
+
+    // 5.MAIN CHUNK PROCESSING CYCLE
+    for (let i = 0; i < chunks.length; i++) {
+      const currentChunk = chunks[i];
+      const isStereo = currentChunk.numberOfChannels >= 2;
+
+      logImportMessage(`Chunk processing ${i + 1} from ${chunks.length} [${isStereo ? 'Stereo' : 'Mono'} mode]...`, "info");
+
+      let processedMatrices;
+
+      if (isStereo) {
+        // Separate channel processing and averaging of results
+        const leftRaw = (await fastConvertToMono22050(currentChunk, 0)).getChannelData(0);
+        const rightRaw = (await fastConvertToMono22050(currentChunk, 1)).getChannelData(0);
+
+        const leftOut = await runLocalBasicPitchInference(leftRaw, bpInstance, progressBar);
+        const rightOut = await runLocalBasicPitchInference(rightRaw, bpInstance, progressBar);
+
+        processedMatrices = mergeModelOutputs(leftOut, rightOut);
+      } else {
+        // Mono processing
+        const monoRaw = (await fastConvertToMono22050(currentChunk)).getChannelData(0);
+        processedMatrices = await runLocalBasicPitchInference(monoRaw, bpInstance, progressBar);
+      }
+
+      // Sheet music generation
+      const { frames, onsets } = processedMatrices;
+      const rawNotes = await outputToNotesPoly(
+        frames, onsets, audioMidiParams.onsetThreshold, audioMidiParams.frameThreshold,
+        userMinLenInFrames, true, audioMidiParams.maxNoteHz, audioMidiParams.minNoteHz
+      );
+
+      // Timings and filtering
+      let chunkMidiNotes = noteFramesToTime(rawNotes)
+        .filter(note => note.amplitude >= audioMidiParams.velocityGate);
+
+      // Adding to the general list
+      allMidiNotes.push(...bpInstance.adjustNoteStart(chunkMidiNotes, i * 180));
+    }
+    logImportMessage("Creating a Multitrack MIDI...", "info");
+
+    // 1. We query the checkboxes for the target tracks from your HTML interface
+    let activeTracks = [];
+    if (document.getElementById("targetTrack1")?.checked) activeTracks.push({ name: "Vocals", channel: 0, minPitch: 55, maxPitch: 127 });
+    if (document.getElementById("targetTrack2")?.checked) activeTracks.push({ name: "Bass", channel: 1, minPitch: 0, maxPitch: 50 });
+    if (document.getElementById("targetTrack3")?.checked) activeTracks.push({ name: "Keyboards", channel: 2, minPitch: 40, maxPitch: 90 });
+    if (document.getElementById("targetTrack4")?.checked) activeTracks.push({ name: "Drums", channel: 9, minPitch: 0, maxPitch: 127 });
+
+    if (activeTracks.length === 0) {
+        logImportMessage("Warning: No target track selected.", "warning");
+        activeTracks.push({ name: "Default Track", channel: 0, minPitch: 0, maxPitch: 127 });
+    }
+
+    // 2. Initialization of an SMF (type 1) and a conductor track (trk0) according to your standards
+    let inputPPQN = 480;
+    let inputTempoBPM = 120;
+    let inputCopyright = "LiteWebSynth AI Triumph 2026";
+
+    let smf = new JZZ.MIDI.SMF(1, inputPPQN);
+
+    // We are creating trk0 with meta-parameters according to your schema.
+    let trk0 = new JZZ.MIDI.SMF.MTrk();
+    trk0.smfCopyright(inputCopyright).smfBPM(inputTempoBPM);
+    trk0.tick(0).smfTimeSignature("4/4");
+    trk0.tick(0).smfBPM(inputTempoBPM);
+    trk0.tick(0).smfEndOfTrack();
+    smf.push(trk0);
+
+    let ppq = inputPPQN;
+    let secondsPerBeat = 60 / inputTempoBPM;
+
+    // 3. We create separate MIDI tracks (trk) for each selected stem.
+    activeTracks.forEach((trackConfig) => {
+      let trk = new JZZ.MIDI.SMF.MTrk();
+
+      // At the zero tick, we explicitly set the name, channel, and instrument (Program Change).
+      trk.tick(0).smfSeqName(trackConfig.name);
+
+      // Selecting standard General MIDI instruments at the start
+      let gmProgram = 0; // По умолчанию Piano
+      if (trackConfig.name === "Vocals")    gmProgram = 52; // Choir Aahs (или синт-вокал)
+      if (trackConfig.name === "Bass")      gmProgram = 33; // Electric Bass (finger)
+      if (trackConfig.name === "Keyboards") gmProgram = 4;  // Honky-tonk Piano или Rhodes (4/5)
+      if (trackConfig.name === "Drums")     gmProgram = 0;  // Для 9 канала это Standard Kit
+
+      // CRITICAL STEP: Explicitly send a tool-change command to the appropriate channel
+      trk.ch(trackConfig.channel).program(gmProgram);
+
+      // We filter the AI-generated notes for this track based on their frequency range and the `pitch_midi` property.
+      let trackNotes = allMidiNotes.filter(note => note.pitch_midi >= trackConfig.minPitch && note.pitch_midi <= trackConfig.maxPitch);
+
+      logImportMessage(`AI: recorded notes - ${trackNotes.length} on Ch: ${trackConfig.channel}`, "info");
+      logImportMessage(`Track created: Ch: ${trackConfig.channel}, Prog: ${gmProgram})`, "success");
+
+      trackNotes.forEach(note => {
+        // Calculate the absolute start position and the duration in ticks
+        let notePosX = Math.round((note.startTimeSeconds / secondsPerBeat) * ppq);
+        let noteDur = Math.round((note.durationSeconds / secondsPerBeat) * ppq);
+        let noteVel = Math.round((note.amplitude || 0.7) * 127);
+
+        let safeDur = Math.max(1, noteDur);
+
+        // Using your method chain: explicitly bind the channel .ch() to each note
+        trk.ch(trackConfig.channel).tick(notePosX).note(note.pitch_midi, noteVel, safeDur);
+      });
+
+      // Ending the track at the end of the audio file
+      let totalDurationTicks = Math.round((fullAudioBuffer.duration / secondsPerBeat) * ppq);
+      trk.tick(totalDurationTicks).smfEndOfTrack();
+
+      smf.push(trk);
+    });
+
+
+    // 4. Conversion to a Blob (ensures the browser responds correctly to a click)
+    let str = smf.dump();
+    let b64 = JZZ.lib.toBase64(str);
+
+    // Decoding base64 into a binary array
+    let byteCharacters = atob(b64);
+    let byteNumbers = new Array(byteCharacters.length);
+    for (let i = 0; i < byteCharacters.length; i++) {
+        byteNumbers[i] = byteCharacters.charCodeAt(i);
+    }
+    let byteArray = new Uint8Array(byteNumbers);
+    let blob = new Blob([byteArray], {type: "audio/midi"});
+    let blobUrl = URL.createObjectURL(blob);
+
+    // 5. We render a standard text link for manual download
+    let linkContainer = document.getElementById("lws-download-container");
+    if (!linkContainer) {
+      linkContainer = document.createElement("div");
+      linkContainer.id = "lws-download-container";
+      linkContainer.setAttribute("style", "text-align: center;margin: 8px 0 8px 0;font-size:14px;");
+
+      let progressBar = document.getElementById("progressBarAudio");
+      if (progressBar) {
+        progressBar.parentNode.insertBefore(linkContainer, progressBar.nextSibling);
+      }
+    }
+
+    // We output a link with an ID to intercept the click. We set the `href` to `blobUrl` as a fallback.
+    linkContainer.innerHTML = `
+      <a id="lws-midi-trigger" href="${blobUrl}"
+       download="${outputMidiName}"
+       style="color: #0066cc; text-decoration: underline; font-weight: normal;">
+       download: "${outputMidiName}"
+      </a>
+    `;
+
+    // === INTERCEPTING A CLICK TO TRIGGER A DIALOG BOX ===
+    document.getElementById("lws-midi-trigger").addEventListener("click", async (e) => {
+      // Теперь глушим стандартное поведение для всех браузеров,
+      // так как наша функция сама разберется с Firefox/Safari через резервный метод
+      e.preventDefault();
+
+      // We invoke a unified save function in a single line.
+      // It will automatically recognize that this is a MIDI file based on the '.mid' extension and apply the appropriate settings.
+      const success = await lwsSaveBlobToFile(blob, outputMidiName);
+
+      if (success) {
+        logImportMessage("File saved successfully!", "success");
+      } else {
+        // The code will reach this point only if the user has clicked "Cancel"
+        // or a critical error occurred
+        console.log('The file was not saved (cancellation or failure)');
+      }
+    });
+
+    progressBar.value = 0;
+    document.getElementById("percentAudio").innerHTML = "Processed: 0%";
+    document.getElementById("percentAudio-filled").innerHTML = "Processed: 0%";
+
+    document.getElementById("progressDivAudio").style.visibility = "hidden";
+    logImportMessage(`Conversion complete. Tracks: ${activeTracks.length}`, "success");
+    document.getElementById("messagesImportAudio").appendChild(linkContainer);
+
+    document.getElementById("import_fileLabel").innerHTML = "IMPORT WAV/MP3";
+    document.getElementById("icon_download_audio").innerHTML = "⇪";
+    document.getElementById("lws-file-input").value = "";
+
+  } catch (error) {
+    logImportMessage(`Error: ${error.message}`, "error");
+    console.error(error);
+  }
+  let msgCell = document.getElementById("messagesImportAudio");
+  msgCell.scrollTo(0, msgCell.scrollHeight);
+}
+
+/**
+ * Collects audio export settings (format, channels, codec, sample rate, bit depth, bitrate)
+ * and submits the active MIDI composition to the WordPress AJAX API2Convert endpoint.
+ *
+ * @since 1.1.0
+ * @async
+ * @return {Promise<void>}
  */
 async function midiConvert(){
   var fileName = document.getElementById("file_name_midi").value;
@@ -3765,7 +5098,7 @@ async function midiConvert(){
     return;
   }
 
-  var fileMidi = fileMidiConvert();
+  var fileMidi = await fileMidiConvert();
 
   if(-1 !== fileName.indexOf(".")){
     var arr = fileName.split(".");
@@ -3810,10 +5143,14 @@ async function midiConvert(){
     responseConvert.innerHTML = result;
   }
 }
+
 /**
- * For Export fileMidi ProgressBar
- * @param  {[type]} responseConvert [description]
- * @return {[type]}                 [description]
+ * Creates and appends an animated wave loading indicator to the audio export status panel.
+ *
+ * @since 1.1.0
+ *
+ * @param {HTMLElement} responseConvert Container element for conversion status messages.
+ * @return {HTMLElement} Progress bar wrapper element.
  */
 function createProgressBar(responseConvert){
   let divProgress = document.createElement("div");
@@ -3846,8 +5183,836 @@ function createProgressBar(responseConvert){
 }
 
 /**
- * Generates parameters for a request to the conversion server
- * https://audio.online-convert.com/
+ * Updates the selectedImportTracks state map when a target stem checkbox is toggled.
+ *
+ * @since 1.1.2
+ *
+ * @param {string} trackName Name of the target stem ('Vocals', 'Bass', 'Keyboards', or 'Drums').
+ * @return {void}
+ */
+function changeParamsMidiTd(trackName) {
+  if (!trackName) return;
+
+  // Locate the checkbox by its name (Value)
+  const checkbox = document.querySelector(`input[value="${trackName}"]`);
+
+  if (checkbox) {
+    // Enter true (if enabled) or false (if disabled)
+    selectedImportTracks[trackName] = checkbox.checked;
+
+    console.log(`Track ${trackName} has been modified. Current status:`, selectedImportTracks);
+  }
+}
+
+/**
+ * Renders the Audio-to-MIDI Import UI table with drag-and-drop file validation (20-minute limit),
+ * stem checkboxes, inference mode selectors, and the advanced MIDI tuning panel.
+ *
+ * @since 1.1.2
+ * @return {void}
+ */
+function importAudio(){
+  let div  = document.getElementById("stave");
+
+  let tblImport = document.createElement("table");
+  tblImport.id  = "tbl_import";
+
+  let tr1 = document.createElement("tr");
+  tblImport.appendChild(tr1);
+
+  let th0 = document.createElement("th");
+  th0.setAttribute("style","padding:0;");
+  th0.innerHTML = "Upload file";
+  tr1.appendChild(th0);
+
+  let th1 = document.createElement("th");
+  th1.setAttribute("style","padding:0;");
+  th1.innerHTML = "Target Tracks";
+  tr1.appendChild(th1);
+
+  let th2 = document.createElement("th");
+  th2.setAttribute("style","padding:0;");
+  th2.innerHTML = "Inference Mode";
+  tr1.appendChild(th2);
+
+  let th3 = document.createElement("th");
+  th3.setAttribute("style","padding:0;");
+  th3.innerHTML = "Separation Engine";
+  tr1.appendChild(th3);
+
+  let th4 = document.createElement("th");
+  th4.setAttribute("style","padding:0;display: flex;");
+
+  let btn_importAudio = document.createElement('button');
+  btn_importAudio.innerHTML = "Request";
+  btn_importAudio.className = "btn_sequencer_import";
+  btn_importAudio.id = "btn_request_audioConvert";
+  btn_importAudio.setAttribute("style", "height:22px;margin-top: -2px;");
+  btn_importAudio.setAttribute("onclick", "audioConvert();");
+
+  let progressImportAudio = document.createElement('div');
+  let initialPercent = 0;
+
+  progressImportAudio.innerHTML = `
+    <!-- Forcefully pass the starting percentage into a CSS variable --p -->
+    <div id="progressDivAudio" class="loader6 progress-wrapperAudio" style="--p: ${initialPercent}%;">
+
+      <!-- 1. The progress bar slider itself -->
+      <progress id="progressBarAudio" max="100" value="${initialPercent}"></progress>
+
+      <!-- 2. Text layers -->
+      <label id="percentAudio" class="text-base">Processed: ${initialPercent}%</label>
+      <label id="percentAudio-filled" class="text-filled">Processed: ${initialPercent}%</label>
+    </div>
+  `;
+  th4.appendChild(btn_importAudio); th4.appendChild(progressImportAudio);
+  tr1.appendChild(th4);
+
+  let tr2 = document.createElement("tr");
+  tblImport.appendChild(tr2);
+
+  let td0 = document.createElement("td");
+  td0.setAttribute("style","padding:5px;width:120px;");
+  td0.id = "uploadFile";
+
+  let td1 = document.createElement("td");
+  td1.setAttribute("style","padding:5px;width:100px;vertical-align:middle;");
+  td1.id = "targetTrack";
+
+  let td2 = document.createElement("td");
+  td2.setAttribute("style","padding:5px;width:120px;vertical-align:middle;");
+  td2.id = "inferenceMode";
+
+  let td3 = document.createElement("td");
+  td3.setAttribute("style","padding:5px;width:155px;vertical-align:middle;");
+  td3.id = "separationEngine";
+
+  let td4 = document.createElement("td");
+  td4.setAttribute("style","padding:5px;width:270px;height:160px;display:flex;flex-direction: column;border: none;");
+  let divMsg = document.createElement('div');
+  divMsg.id = "messagesImportAudio";
+  divMsg.setAttribute("style","width:265px;overflow-y: auto;overflow-x: hidden;");
+  td4.appendChild(divMsg);
+  //---------------------------------------------
+  // 1.CLEARING THE CELL: If td0 already existed, forcibly erase all its previous content
+  td0.innerHTML = '';
+
+  // 2. We create a single container, `div0`, with fixed dimensions to accommodate the table.
+  let div0 = document.createElement("div");
+  div0.style.cssText = 'width: 110px; height: 75px; display: flex; flex-direction: column; box-sizing: border-box;';
+
+  // 3. Creating an interactive button area (label)
+  const uploadZone = document.createElement('label');
+  uploadZone.id = 'lws-drop-zone'; // Assign an ID for future effects
+  uploadZone.style.cssText = `
+    flex-grow: 1;
+    border: 1px dashed #2c313c;
+    background: #C3C3C3;
+    border-radius: 4px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.2s;
+    box-sizing: border-box;
+  `;
+
+  // 4. Creating an arrow icon (black)
+  const icon = document.createElement('div');
+  icon.id = "icon_download_audio";
+  icon.innerText = '⇪';
+  icon.style.cssText = 'font-size: 24px; color: #000000; margin-bottom: 4px; font-weight: bold;';
+
+  // 5. Creating a text label (black, with an ID)
+  const uploadText = document.createElement('div');
+  uploadText.id = 'import_fileLabel';
+  uploadText.innerText = 'IMPORT WAV/MP3';
+  uploadText.style.cssText = 'font-size: 11px; color: #000000; font-weight: bold; text-align: center; padding: 0 5px;';
+
+  // 6. Creating a hidden input for file selection
+  const fileInput = document.createElement('input');
+  fileInput.id = 'lws-file-input'; // This ID is required for handling the file selection event.
+  fileInput.type = 'file';
+  fileInput.accept = 'audio/*';
+  fileInput.style.display = 'none';
+
+  // 7. ASSEMBLY: Connect the elements strictly in a sequence, without duplication.
+  uploadZone.append(icon, uploadText, fileInput); // Place the icon, text, and input inside a label.
+
+  let divAI = document.createElement("div");
+  divAI.style.cssText = 'width: 110px;height: 75px;display: flex;box-sizing: border-box;align-content: center;flex-wrap: wrap;flex-grow: 1;border: 1px dashed rgb(44, 49, 60);background: rgb(195, 195, 195);border-radius: 4px;margin-top: 4px';
+
+  let chkAI = document.createElement("input");
+  chkAI.id ="chb_ai_gen";
+  chkAI.type = "checkbox";
+  let lblAI = document.createElement("label");
+
+  lblAI.setAttribute("for", "chb_ai_gen");
+  lblAI.innerHTML = "Created by AI";
+  divAI.appendChild(chkAI); divAI.appendChild(lblAI);
+
+
+  div0.append(uploadZone);
+  td0.appendChild(div0);
+  td0.appendChild(divAI);
+
+  // 8. Attach the cell to the row (as in your original layout)
+  tr2.appendChild(td0);
+
+  // Attaching a listener to a dynamically created input
+  fileInput.addEventListener("change", function(e) {
+    const file = e.target.files[0]; // We take the selected file itself
+    if (!file) return;
+
+    let tuningPanel = document.getElementById("midi-tuning-panel");
+    if(!tuningPanel) createMidiTuningPanel();
+
+    const btnRequest = document.getElementById("btn_request_audioConvert");
+
+    // 1. We create a temporary audio tag to check the duration (max 20 minutes = 1200 seconds)
+    const audioUrl = URL.createObjectURL(file);
+    const audioVerify = new Audio(audioUrl);
+
+    // Change the button text to the verification status
+    uploadText.innerText = "CHECKING...";
+    uploadText.style.color = "#ff9900"; // Temporarily painting it orange
+
+    audioVerify.onloadedmetadata = () => {
+      URL.revokeObjectURL(audioUrl); // Immediately free up RAM
+
+      if (audioVerify.duration > 20 * 60) {
+        uploadText.innerText = "ERR: OVER 20 MIN";
+        uploadText.style.color = "#ff3333";
+        this.value = ""; // Reset the input so the file doesn't get stuck
+        if (btnRequest) btnRequest.disabled = true;
+        return;
+      }
+
+      // 2. The file is valid — we format it and truncate the name to fit the cell width (110px)
+      const maxChars = 12;
+      let displayName = file.name;
+      if (displayName.length > maxChars) {
+        // Cut off the beginning and the end, joining the remaining parts with an ellipsis (for example: "track_sm...mp3")
+        displayName = displayName.substring(0, 5) + "..." + displayName.substring(displayName.length - 4);
+      }
+
+      // 3. Display the filename on the button
+      uploadText.innerText = displayName.toUpperCase();
+      uploadText.style.color = "#205B5C";
+      icon.innerText = "✓"; // Replacing the arrow with a checkmark of success
+      icon.style.color = "#205B5C";
+
+      // 4. Click the "Request" button on the import panel.
+      if (btnRequest) {
+        btnRequest.disabled = false;
+        btnRequest.style.cursor = "pointer";
+      }
+
+      // We save the file to the global browser window.
+      // The cyclical partitioning function will remove it from here when "Request" is pressed.
+      window.lwsSelectedAudioFile = file;
+    };
+
+    // Handler for cases where the file is corrupt or not an audio file
+    audioVerify.onerror = () => {
+      uploadText.innerText = "BAD AUDIO";
+      uploadText.style.color = "#ff3333";
+      if (btnRequest) btnRequest.disabled = true;
+      URL.revokeObjectURL(audioUrl);
+    };
+  });
+
+  // --- ADDING DRAG & DROP SUPPORT FOR THE UPLOAD AREA ---
+  window.addEventListener("dragover", e => e.preventDefault(), false);
+  window.addEventListener("drop", e => e.preventDefault(), false);
+
+  // 1. We prevent the browser from opening the file when we simply move the mouse over the area.
+  uploadZone.addEventListener("dragover", function(e) {
+    e.preventDefault(); // Overrides Chrome's default behavior
+    e.stopPropagation();
+    uploadZone.style.backgroundColor = "#B5B5B5"; // We make the area visually darker, indicating that a file can be dropped there.
+  });
+
+  // 2. Restore the original color if the user changes their mind and moves the mouse away from the file.
+  uploadZone.addEventListener("dragleave", function(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    uploadZone.style.backgroundColor = "#C3C3C3";
+  });
+
+  // 3. We capture the moment when the user releases the mouse and drops a file into a cell.
+  uploadZone.addEventListener("drop", function(e) {
+    e.preventDefault(); // Prevents files from opening in a new Chrome tab
+    e.stopPropagation();
+    uploadZone.style.backgroundColor = "#C3C3C3";
+
+    // Retrieving files from a drag-and-drop event (DataTransfer)
+    const dt = e.dataTransfer;
+    const files = dt.files;
+
+    if (files.length > 0) {
+      const file = files[0]; // Take the first dragged-and-dropped file
+
+      // We verify that it is indeed an audio file, and not an image or an archive.
+      if (!file.type.startsWith("audio/")) {
+        uploadText.innerText = "NOT AUDIO!";
+        uploadText.style.color = "#ff3333";
+        return;
+      }
+
+      // SEND THE FILE TO THE EXISTING VALIDATION LOGIC
+      // We create an artificial event that simulates a choice via a conduit,
+      // to ensure your elegant listener—which includes a 20-minute check and name shortening—works as intended:
+
+      const mockEvent = {
+        target: {
+          files: [file]
+        }
+      };
+
+      triggerFileValidation(file);
+    }
+  });
+
+  // An auxiliary, isolated validation function (the code you wrote for the click)
+  function triggerFileValidation(file) {
+    const btnRequest = document.getElementById("btn_request_audioConvert");
+    const audioUrl = URL.createObjectURL(file);
+    const audioVerify = new Audio(audioUrl);
+
+    uploadText.innerText = "CHECKING...";
+    uploadText.style.color = "#ff9900";
+
+    audioVerify.onloadedmetadata = () => {
+      URL.revokeObjectURL(audioUrl);
+
+      if (audioVerify.duration > 20 * 60) {
+        uploadText.innerText = "ERR: OVER 20 MIN";
+        uploadText.style.color = "#ff3333";
+        if (btnRequest) btnRequest.disabled = true;
+        return;
+      }
+
+      const maxChars = 12;
+      let displayName = file.name;
+      if (displayName.length > maxChars) {
+        displayName = displayName.substring(0, 5) + "..." + displayName.substring(displayName.length - 4);
+      }
+
+      uploadText.innerText = displayName.toUpperCase();
+      uploadText.style.color = "#205B5C";
+      icon.innerText = "✓";
+      icon.style.color = "#205B5C";
+
+      uploadZone.style.pointerEvents = "none";
+
+      if (btnRequest) {
+        btnRequest.disabled = false;
+        btnRequest.style.cursor = "pointer";
+      }
+
+      window.lwsSelectedAudioFile = file; // Saving to global memory for partitioning
+    };
+
+    audioVerify.onerror = () => {
+      uploadText.innerText = "BAD AUDIO";
+      uploadText.style.color = "#ff3333";
+      if (btnRequest) btnRequest.disabled = true;
+      URL.revokeObjectURL(audioUrl);
+    };
+  }
+
+  //---------------------------------------------
+  let in1 = document.createElement("input");
+  in1.setAttribute("style", "margin:0;padding:0;");
+  in1.setAttribute("name", "targetTrack");
+  in1.setAttribute("value", "Vocals");
+  in1.setAttribute("type", "checkbox");
+  in1.setAttribute("onclick", "changeParamsMidiTd(value)");
+  in1.checked = false;
+  in1.id = "targetTrack1";
+
+  let lbl1 = document.createElement("label");
+  lbl1.setAttribute("style", "margin-left:5px;");
+  lbl1.setAttribute("for", "targetTrack1");
+  lbl1.innerHTML = "Vocals";
+
+  let div1 = document.createElement("div");
+  div1.setAttribute("style", "height: 20px;");
+  div1.appendChild(in1);
+  div1.appendChild(lbl1);
+  td1.appendChild(div1);
+
+  //---------------------------------------------
+  let in2 = document.createElement("input");
+  in2.setAttribute("style", "margin:0;padding:0;");
+  in2.setAttribute("name", "targetTrack");
+  in2.setAttribute("value", "Bass");
+  in2.setAttribute("type", "checkbox");
+  in2.setAttribute("onclick", "changeParamsMidiTd(value)");
+  in2.checked = false;
+  in2.id = "targetTrack2";
+
+  let lbl2 = document.createElement("label");
+  lbl2.setAttribute("style", "margin-left:5px;");
+  lbl2.setAttribute("for", "targetTrack2");
+  lbl2.innerHTML = "Bass";
+
+  let div2 = document.createElement("div");
+  div2.setAttribute("style", "height: 20px;");
+  div2.appendChild(in2);
+  div2.appendChild(lbl2);
+  td1.appendChild(div2);
+
+  //---------------------------------------------
+  let in3 = document.createElement("input");
+  in3.setAttribute("style", "margin:0;padding:0;");
+  in3.setAttribute("name", "targetTrack");
+  in3.setAttribute("value", "Keyboards");
+  in3.setAttribute("type", "checkbox");
+  in3.setAttribute("onclick", "changeParamsMidiTd(value)");
+  in3.checked = false;
+  in3.id = "targetTrack3";
+
+  let lbl3 = document.createElement("label");
+  lbl3.setAttribute("style", "margin-left:5px;");
+  lbl3.setAttribute("for", "targetTrack3");
+  lbl3.innerHTML = "Keyboards";
+
+  let div3 = document.createElement("div");
+  div3.setAttribute("style", "height: 20px;");
+  div3.appendChild(in3);
+  div3.appendChild(lbl3);
+  td1.appendChild(div3);
+
+  //---------------------------------------------
+  let in4 = document.createElement("input");
+  in4.setAttribute("style", "margin:0;padding:0;");
+  in4.setAttribute("name", "targetTrack");
+  in4.setAttribute("value", "Drums");
+  in4.setAttribute("type", "checkbox");
+  in4.setAttribute("onclick", "changeParamsMidiTd(value)");
+  in4.checked = false;
+  in4.id = "targetTrack4";
+
+  let lbl4 = document.createElement("label");
+  lbl4.setAttribute("style", "margin-left:5px;");
+  lbl4.setAttribute("for", "targetTrack4");
+  lbl4.innerHTML = "Drums";
+
+  let div4 = document.createElement("div");
+  div4.setAttribute("style", "height: 20px;");
+  div4.appendChild(in4);
+  div4.appendChild(lbl4);
+  td1.appendChild(div4);
+
+  tr2.appendChild(td1);
+
+  //----------------------------------------------
+  let in5 = document.createElement("input");
+  in5.setAttribute("style", "margin:0;padding:0;");
+  in5.setAttribute("name", "inferenceMode");
+  in5.setAttribute("type", "radio");
+  in5.setAttribute("value", "Monophonic");
+  in5.setAttribute("onclick", "changeParamsMidiTd(value)");
+  in5.checked = true;
+  in5.id = "inferenceMode1";
+
+  let lbl5 = document.createElement("label");
+  lbl5.setAttribute("style", "margin-left:5px;");
+  lbl5.setAttribute("for", "inferenceMode1");
+  lbl5.innerHTML = "Monophonic";
+
+  let div5 = document.createElement("div");
+  div5.setAttribute("style", "height: 20px;");
+  div5.appendChild(in5);
+  div5.appendChild(lbl5);
+  td2.appendChild(div5);
+
+  //----------------------------------------------
+  let in6 = document.createElement("input");
+  in6.setAttribute("style", "margin:0;padding:0;");
+  in6.setAttribute("name", "inferenceMode");
+  in6.setAttribute("type", "radio");
+  in6.setAttribute("value", "Polyphonic");
+  in6.setAttribute("onclick", "changeParamsMidiTd(value)");
+  in6.checked = false;
+  in6.id = "inferenceMode2";
+
+  let lbl6 = document.createElement("label");
+  lbl6.setAttribute("style", "margin-left:5px;");
+  lbl6.setAttribute("for", "inferenceMode2");
+  lbl6.innerHTML = "Polyphonic";
+
+  let div6 = document.createElement("div");
+  div6.setAttribute("style", "height: 20px;");
+  div6.appendChild(in6);
+  div6.appendChild(lbl6);
+  td2.appendChild(div6);
+
+  tr2.appendChild(td2);
+
+  //----------------------------------------------
+  let in7 = document.createElement("input");
+  in7.setAttribute("style", "margin:0;padding:0;");
+  in7.setAttribute("name", "separationEngine");
+  in7.setAttribute("type", "radio");
+  in7.setAttribute("value", "Fast");
+  in7.setAttribute("onclick", "changeParamsMidiTd(value)");
+  in7.checked = true;
+  in7.id = "separationEngine1";
+
+  let lbl7 = document.createElement("label");
+  lbl7.setAttribute("style", "margin-left:5px;");
+  lbl7.setAttribute("for", "separationEngine1");
+  lbl7.innerHTML = "Fast (Draft)";
+
+  let div7 = document.createElement("div");
+  div7.setAttribute("style", "height: 20px;");
+  div7.appendChild(in7);
+  div7.appendChild(lbl7);
+  td3.appendChild(div7);
+
+  //----------------------------------------------
+  let in8 = document.createElement("input");
+  in8.setAttribute("style", "margin:0;padding:0;");
+  in8.setAttribute("name", "separationEngine");
+  in8.setAttribute("type", "radio");
+  in8.setAttribute("value", "HQ");
+  in8.setAttribute("onclick", "changeParamsMidiTd(value)");
+  in8.checked = false;
+  in8.id = "separationEngine2";
+
+  let lbl8 = document.createElement("label");
+  lbl8.setAttribute("style", "margin-left:5px;");
+  lbl8.setAttribute("for", "separationEngine2");
+  lbl8.innerHTML = "HQ (High Quality)";
+
+  let div8 = document.createElement("div");
+  div8.setAttribute("style", "height: 20px;");
+  div8.appendChild(in8);
+  div8.appendChild(lbl8);
+  td3.appendChild(div8);
+
+
+  tr2.appendChild(td3);
+  tr2.appendChild(td4);
+
+  div.appendChild(tblImport);
+
+  let tuningPanel = document.getElementById("lws-midi-tuning-panel");
+  if(!tuningPanel) createMidiTuningPanel();
+}
+
+/**
+ * Builds the interactive 6-slider MIDI transcription tuning panel (Onset Attack, Sustain Tail,
+ * Min Length, Velocity Gate, Low Cut, High Cut) and genre preset radio controls.
+ *
+ * @since 1.1.2
+ * @return {void}
+ */
+function createMidiTuningPanel() {
+  const parent = document.getElementById('messagesImportAudio');
+  if (!parent) return;
+
+  parent.innerHTML = '';
+
+  const panel = document.createElement('div');
+  panel.id = 'lws-midi-tuning-panel';
+  panel.style.width = '260px';
+  panel.style.height = '150px';
+  panel.style.display = 'grid';
+  panel.style.gridTemplateColumns = '1fr 1fr';
+  panel.style.gap = '2px 12px';
+  panel.style.fontFamily = 'sans-serif';
+  panel.style.fontSize = '10px';
+  panel.style.boxSizing = 'border-box';
+  panel.style.padding = '4px 6px';
+  panel.style.overflow = 'hidden';
+  panel.style.lineHeight = '1.1';
+  panel.style.userSelect = 'none';
+
+  // ADDING A GROUP HEADING
+  const mainTitle = document.createElement('div');
+  mainTitle.innerText = 'MIDI ADVANCED TUNING';
+  mainTitle.style.cssText = 'grid-column: 1 / span 2; text-align: center; font-weight: bold; color: #777; letter-spacing: 1px; font-size: 10px; margin-top: 2px;';
+  panel.appendChild(mainTitle);
+
+  const slidersConfig = [
+    { id: 'lws-onset', name: 'Onset Attack', min: 0.1,  max: 0.9,   step: 0.05, val: 0.5,   unit: '' },
+    { id: 'lws-frame', name: 'Sustain Tail', min: 0.1,  max: 0.6,   step: 0.05, val: 0.3,   unit: '' },
+    { id: 'lws-len',   name: 'Min Length',  min: 20,   max: 300,   step: 10,   val: 60,    unit: ' ms' },
+    { id: 'lws-gate',  name: 'Velocity Gate',min: 0.0,  max: 0.5,   step: 0.05, val: 0.0,   unit: '' },
+    { id: 'lws-lcut',  name: 'Low Cut',     min: 20,   max: 300,   step: 10,   val: 30,    unit: ' Hz' },
+    { id: 'lws-hcut',  name: 'High Cut',    min: 1000, max: 15000, step: 500,  val: 11000, unit: ' kHz' }
+  ];
+
+  slidersConfig.forEach(cfg => {
+    const row = document.createElement('div');
+    row.style.display = 'flex';
+    row.style.flexDirection = 'column';
+    row.style.justifyContent = 'center';
+    row.style.height = '22px';
+
+    const header = document.createElement('div');
+    header.style.display = 'flex';
+    header.style.justifyContent = 'space-between';
+    header.style.color = '#777';
+
+    const title = document.createElement('span');
+    title.setAttribute("style", "color:black;display:flex;space-between:space-between;font-size:12px");
+    title.innerText = cfg.name;
+
+    const label = document.createElement('b');
+    const shortId = cfg.id.replace('lws-', '');
+    label.id = 'lbl-' + shortId;
+    label.setAttribute("style", "color:blue;font-size:12px");
+
+    if (cfg.unit === ' kHz') {
+      label.innerText = (cfg.val / 1000).toFixed(1) + cfg.unit;
+    } else {
+      label.innerText = (cfg.step % 1 !== 0 ? cfg.val.toFixed(2) : cfg.val) + cfg.unit;
+    }
+
+    header.appendChild(title);
+    header.appendChild(label);
+
+    const input = document.createElement('input');
+    input.type = 'range';
+    input.id = cfg.id;
+    input.min = cfg.min;
+    input.max = cfg.max;
+    input.step = cfg.step;
+    input.value = cfg.val;
+    input.className = 'slider_mod';
+
+    input.addEventListener('input', function() {
+      const v = parseFloat(this.value);
+      if (cfg.unit === ' kHz') {
+        label.innerText = (v / 1000).toFixed(1) + cfg.unit;
+      } else if (cfg.step % 1 !== 0) {
+        label.innerText = v.toFixed(2) + cfg.unit;
+      } else {
+        label.innerText = this.value + cfg.unit;
+      }
+    });
+
+    row.appendChild(header);
+    row.appendChild(input);
+    panel.appendChild(row);
+  });
+
+  let presets = document.createElement("span");
+  presets.setAttribute("style", "grid-column: 1 / span 2;font-size:11px;width 100%;background-color:transparent; color:black;text-align: center;");
+  presets.innerHTML = "presets";
+  panel.appendChild(presets);
+
+  // CREATE A CONTAINER FOR RADIO BUTTONS
+  const presetsRow = document.createElement('div');
+  presetsRow.style.cssText = 'grid-column: 1 / span 2; display: flex; justify-content: space-between; align-items: center; font-size: 12px; border-top: 1px solid #eee;';
+  panel.appendChild(presetsRow);
+  // Data for button configuration
+  const presetsData = [
+    { id: 'p-classic', val: 'classic', text: 'Classic', chk: true },
+    { id: 'p-rock',    val: 'rock',    text: 'Rock',    chk: false },
+    { id: 'p-pop',     val: 'pop',     text: 'Pop',     chk: false },
+    { id: 'p-folk',    val: 'folk',    text: 'Folk',    chk: false }
+  ];
+
+  // We use a loop to create each radio button along with its text.
+  presetsData.forEach(p => {
+    const label = document.createElement('label');
+    label.style.cssText = 'display: flex; align-items: center; gap: 2px; cursor: pointer; color: #444; font-weight: bold;font-size:12px;';
+
+    const r = document.createElement('input');
+    r.type = 'radio';
+    r.name = 'lws_preset';
+    r.value = p.val;
+    r.id = p.id;
+    r.checked = p.chk;
+    r.style.cssText = 'margin: 0; padding: 0; cursor: pointer; width: 10px; height: 10px;font-size:12px;';
+
+    const txt = document.createElement('span');
+    txt.innerText = p.text;
+
+    label.appendChild(r);
+    label.appendChild(txt);
+    presetsRow.appendChild(label);
+  });
+  // 1. A map of preset values, adapted for slider ranges
+  const lwsPresetsConfig = {
+    classic: { onset: 0.50, frame: 0.30, len: 60,  gate: 0.00, lcut: 30,  hcut: 4000 },
+    rock:    { onset: 0.60, frame: 0.35, len: 80,  gate: 0.10, lcut: 70,  hcut: 3500 },
+    pop:     { onset: 0.35, frame: 0.20, len: 20,  gate: 0.05, lcut: 40,  hcut: 6000 },
+    folk:    { onset: 0.40, frame: 0.45, len: 60,  gate: 0.00, lcut: 60,  hcut: 5000 }
+  };
+
+  // 2. Listening for radio button toggles
+  presetsRow.addEventListener('change', function(e) {
+    if (e.target.name !== 'lws_preset') return;
+
+    const preset = lwsPresetsConfig[e.target.value];
+    if (!preset) return;
+
+    // An array of mappings between preset keys, slider IDs, and their configurations
+    const links = [
+      { key: 'onset', id: 'lws-onset', short: 'onset', hz: false },
+      { key: 'frame', id: 'lws-frame', short: 'frame', hz: false },
+      { key: 'len',   id: 'lws-len',   short: 'len',   hz: ' ms' },
+      { key: 'gate',  id: 'lws-gate',  short: 'gate',  hz: false },
+      { key: 'lcut',  id: 'lws-lcut',  short: 'lcut',  hz: ' Hz' },
+      { key: 'hcut',  id: 'lws-hcut',  short: 'hcut',  hz: ' kHz' }
+    ];
+
+    links.forEach(link => {
+      const input = document.getElementById(link.id);
+      const label = document.getElementById('lbl-' + link.short);
+      if (!input || !label) return;
+
+      const val = preset[link.key];
+      input.value = val; // Двигаем ползунок
+
+      // We update the text-based number alongside it, while maintaining the plugin's logic.
+      if (link.hz === ' kHz') {
+        label.innerText = (val / 1000).toFixed(1) + link.hz;
+      } else if (link.hz) {
+        label.innerText = val + link.hz;
+      } else if (link.id === 'lws-onset' || link.id === 'lws-frame' || link.id === 'lws-gate') {
+        label.innerText = val.toFixed(2);
+      } else {
+        label.innerText = val;
+      }
+
+      // Programmatic event invocation to update the plugin's global variables
+      input.dispatchEvent(new Event('input'));
+    });
+  });
+
+  parent.appendChild(panel);
+}
+
+/**
+ * Appends a color-coded status message to the audio import log container.
+ *
+ * @since 1.1.2
+ *
+ * @param {string} text            Message text or HTML string to display.
+ * @param {string} [type='info']   Visual severity type ('info', 'success', or 'error').
+ * @return {void}
+ */
+function logImportMessage(text, type = 'info') {
+  let msgCell = document.getElementById("messagesImportAudio");
+  let msg = document.createElement('p');
+
+  msg.setAttribute("style", "font-size:14px;width:250px;margin:0;");
+  msg.innerHTML = text;
+
+  if (type === 'error') {
+    msg.style.color = "#ff3333"; // Red for errors
+  } else if (type === 'success') {
+    msg.style.color = "#205B5C"; // Dark turquoise for success
+  } else {
+    msg.style.color = "#828463"; // Default gray-olive color for info statuses
+  }
+
+  msgCell.appendChild(msg);
+}
+
+/**
+ * Runs local Basic Pitch neural network evaluation on a 22,050 Hz mono Float32Array
+ * and updates the transcription progress bar.
+ *
+ * @since 1.1.2
+ * @async
+ * @param {Float32Array} audioData   Mono audio samples at 22,050 Hz.
+ * @param {Object}       bpInstance  Initialized BasicPitch engine instance.
+ * @param {HTMLElement}  progressBar HTML progress element to update.
+ * @return {Promise<{frames: Array, onsets: Array, contours: Array}>} Raw inference matrices.
+ */
+async function runLocalBasicPitchInference(audioData, bpInstance, progressBar) {
+  const frames   = [];
+  const onsets   = [];
+  const contours = [];
+
+  console.log("Length of the sample array passed to the AI:", audioData.length);
+  // We check that the array contains at least some audio data (i.e., not all zeros).
+  const hasAudioContent = audioData.some(sample => sample !== 0);
+  console.log("The audio data contains sound:", hasAudioContent);
+
+  await bpInstance.evaluateModel(
+    audioData,
+    (framesTmp, onsetsTmp, contoursTmp) => {
+      frames.push(...framesTmp);
+      onsets.push(...onsetsTmp);
+      contours.push(...contoursTmp);
+    },
+    (pct) => {
+      const currentPct = Math.round(pct * 100);
+      if (progressBar) {
+        progressBar.value = currentPct;
+
+        let fullText = `AI: Transcribing: ${currentPct}%`;
+        document.getElementById('percentAudio').textContent = fullText;
+        document.getElementById('percentAudio-filled').textContent = fullText;
+
+        // Move the boundary for the letter color change along with the bar
+        const wrapper = document.querySelector('.progress-wrapperAudio');
+        wrapper.style.setProperty('--p', `${currentPct}%`);
+      }
+    }
+  );
+
+  console.log("Final assembled matrices before toMidi:", { framesLength: frames.length, onsetsLength: onsets.length });
+  return { frames, onsets, contours };
+}
+
+/**
+ * Filters overlapping polyphonic notes so only the highest-velocity note plays at any given time.
+ *
+ * @since 1.1.2
+ *
+ * @param {Array<Object>} notes Array of detected note objects with start_time, duration, and velocity.
+ * @return {Array<Object>} Monophonic filtered note array.
+ */
+function filterMonophonicNotes(notes) {
+  // We sort the notes by the time they appear
+  notes.sort((a, b) => a.start_time - b.start_time);
+
+  const filtered = [];
+  let lastNote = null;
+
+  for (const currentNote of notes) {
+    if (!lastNote) {
+      filtered.push(currentNote);
+      lastNote = currentNote;
+      continue;
+    }
+
+    const lastEventEnd = lastNote.start_time + lastNote.duration;
+
+    // If notes overlap in time
+    if (currentNote.start_time < lastEventEnd) {
+      // We keep the one with the higher dynamic volume (velocity).
+      if (currentNote.velocity > lastNote.velocity) {
+        // We replace the previous note with the current, stronger one.
+        filtered[filtered.length - 1] = currentNote;
+        lastNote = currentNote;
+      }
+    } else {
+      filtered.push(currentNote);
+      lastNote = currentNote;
+    }
+  }
+  return filtered;
+}
+
+/**
+ * Renders the MIDI-to-Audio Export configuration table (Format, Mode, Codec, Frequency,
+ * Resolution, Bitrate) inside the sequencer panel.
+ *
+ * @since 1.1.0
+ * @return {void}
  */
 function exportMid(){
   let div  = document.getElementById("stave");
@@ -3855,8 +6020,9 @@ function exportMid(){
   let masterAPIkey = localStorage.getItem("masterAPIkey");
   if("" == masterAPIkey){
     let msg = document.createElement("label");
-    msg.setAttribute("style","display:flex;width:100%;font-size:22px;font-weight: bold;color:red;justify-content: center;align-items: center;");
+    msg.setAttribute("style","display:flex;width:100%;font-size:22px;font-weight: bold;background-color: #E3E3E3;color:red;justify-content: center;align-items: center;");
     msg.innerHTML = "Click the Setting button and save the resulting 'Master API key'";
+    div.className = "staveError";
 
     div.appendChild(msg);
 
@@ -3901,7 +6067,7 @@ function exportMid(){
 
   let th7 = document.createElement("th");
   th7.setAttribute("style","padding:0;display: flex;");
-  th7.innerHTML = "<button class='btn_sequencer' id='btn_request' style='height:22px;margin-top: -2px;' onclick='midiConvert();'>Request</button>";
+  th7.innerHTML = "<button class='btn_sequencer_export' id='btn_request_midiConvert' onclick='midiConvert();'>Request</button>";
   tr1.appendChild(th7);
 
   let imgLogoExport = new Image(140, 20);
@@ -4439,6 +6605,16 @@ function exportMid(){
   //Resetting to default state
   changeParamsAudioTd("mp3");
 }
+
+/**
+ * Enables, disables, and populates available codecs, bit depths, and bitrates
+ * based on the selected output audio format ('mp3', 'wav', 'wma', 'm4a', 'aac', or 'flac').
+ *
+ * @since 1.1.0
+ *
+ * @param {string} value Selected audio format identifier.
+ * @return {void}
+ */
 function changeParamsAudioTd(value){
   let itemCodecs = document.getElementById("codecs");
   let itemResolution = document.getElementById("resolution");
@@ -4498,6 +6674,14 @@ function changeParamsAudioTd(value){
     document.getElementById("lbl_codec3").innerHTML = "copy";
   }
 }
+
+/**
+ * Starts the live recording timer display and advances the piano roll playhead
+ * synchronously with the active time signature and tempo BPM.
+ *
+ * @since 1.0.0
+ * @return {void}
+ */
 function timerRecord(){
   let stave = document.getElementById("stave");
   let container = document.createElement("div");
@@ -4585,6 +6769,15 @@ function timerRecord(){
     }
   }, interval/8);
 }
+
+/**
+ * Quantizes all notes across every track to a PPQN/4 grid, removes duplicate overlapping
+ * notes at identical ticks, and logs a verification report.
+ *
+ * @since 1.0.0
+ * @async
+ * @return {Promise<void>}
+ */
 async function verifyNotes(){
   let stave = document.getElementById("stave");
   let ppqn = synth.getPPQN();
@@ -4748,19 +6941,27 @@ async function verifyNotes(){
   let progressVerify = document.getElementById("progress_main");
   document.getElementById("sequencer_subfooter2").removeChild(progressVerify);
 }
+
 /**
- * [svgBodyContextMenu description]
- * @param  {[type]} e [description]
- * @return {[type]}   [description]
+ * Handles right-click context menu events on the SVG piano roll canvas to insert new notes.
+ *
+ * @since 1.0.0
+ *
+ * @param {MouseEvent} e SVG canvas contextmenu event object.
+ * @return {void}
  */
 function svgBodyContextMenu(e){
   e.preventDefault();
   insertNote(e);
 }
+
 /**
- * [svgBodyMouseDown description]
- * @param  {[type]} e [description]
- * @return {[type]}   [description]
+ * Begins drawing a rectangular marquee selection box on the SVG piano roll canvas.
+ *
+ * @since 1.0.0
+ *
+ * @param {MouseEvent} e SVG canvas mousedown event object.
+ * @return {void}
  */
 function svgBodyMouseDown(e){
   if(1 !== e.which)return;
@@ -4792,10 +6993,14 @@ function svgBodyMouseDown(e){
     svgBody.appendChild(groupBorder);
   }
 }
+
 /**
- * [svgBodyMouseMove description]
- * @param  {[type]} e [description]
- * @return {[type]}   [description]
+ * Resizes the rectangular marquee selection box as the user drags across the SVG canvas.
+ *
+ * @since 1.0.0
+ *
+ * @param {MouseEvent} e SVG canvas mousemove event object.
+ * @return {void}
  */
 function svgBodyMouseMove(e){
   if (true == groupBorderDrawing){
@@ -4818,10 +7023,14 @@ function svgBodyMouseMove(e){
     groupBorder.setAttribute('height', height);
   }
 }
+
 /**
- * [svgBodyMouseUp description]
- * @param  {[type]} e [description]
- * @return {[type]}   [description]
+ * Finalizes marquee selection drawing and selects all track notes enclosed within the rectangle.
+ *
+ * @since 1.0.0
+ *
+ * @param {MouseEvent} e SVG canvas mouseup event object.
+ * @return {void}
  */
 function svgBodyMouseUp(e){
   if (2 == e.button)return;
@@ -4836,23 +7045,30 @@ function svgBodyMouseUp(e){
 
   selectNotes(x,y,w,h);
 }
+
 /**
- * [svgBodyMouseLeave description]
- * @param  {[type]} e [description]
- * @return {[type]}   [description]
+ * Cancels active marquee selection drawing when the pointer leaves the SVG piano roll area.
+ *
+ * @since 1.0.0
+ *
+ * @param {MouseEvent} e SVG canvas mouseleave event object.
+ * @return {void}
  */
 function svgBodyMouseLeave(e){
-
   groupBorderDrawing = false;
 }
+
 /**
- * Select Notes from groupBorder
+ * Highlights all notes on the active track falling inside the specified bounding box
+ * and serializes them to localStorage for cross-track or cross-file copy/paste.
  *
- * @param  {[type]} x Pos X  border
- * @param  {[type]} y Pos Y  border
- * @param  {[type]} w Width  border
- * @param  {[type]} h Height border
- * @return {[type]}   [description]
+ * @since 1.0.0
+ *
+ * @param {number} x Selection box left X coordinate in pixels.
+ * @param {number} y Selection box top Y coordinate in pixels.
+ * @param {number} w Selection box width in pixels.
+ * @param {number} h Selection box height in pixels.
+ * @return {void}
  */
 function selectNotes(x,y,w,h){
   let allNotes = document.querySelector("#svg_body_part2");
@@ -4887,6 +7103,16 @@ function selectNotes(x,y,w,h){
     localStorage.setItem("selNoteStorage",JSON.stringify(selNoteStorage));
   }
 }
+
+/**
+ * Enables dragging a selected group of notes horizontally (time) and vertically (pitch),
+ * snapping them to the PPQN/4 grid and piano rows upon release.
+ *
+ * @since 1.0.0
+ *
+ * @param {MouseEvent} e Selection border mousedown event object.
+ * @return {void}
+ */
 function groupBorderMouseDown(e){
   let ppqn = synth.getPPQN();
   let svgBodyCoords = getCoords(svgBody);
@@ -4981,6 +7207,15 @@ function groupBorderMouseDown(e){
     selNotesCashUpdate();
   }
 }
+
+/**
+ * Updates the cursor to a move icon when hovering inside the active group selection border.
+ *
+ * @since 1.0.0
+ *
+ * @param {MouseEvent} e Selection border mousemove event object.
+ * @return {void}
+ */
 function groupBorderMouseMove(e){
   let mouseX = e.offsetX;
   let posX = parseInt(groupBorder.attributes.x.value);
@@ -4990,6 +7225,15 @@ function groupBorderMouseMove(e){
     groupBorder.style.cursor = "move";
   }
 }
+
+/**
+ * Removes the group selection rectangle from the SVG canvas on mouse release.
+ *
+ * @since 1.0.0
+ *
+ * @param {MouseEvent} e Selection border mouseup event object.
+ * @return {void}
+ */
 function groupBorderMouseUp(e){
   if("left" == groupBorderCorner){
     if(svgBody.querySelector('#groupBorder')) svgBody.removeChild(groupBorder);
